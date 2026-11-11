@@ -2972,8 +2972,8 @@
     let _otherCache = null;
     function getOther(){
       if(_otherCache === null){
-        _otherCache = OTHER_RAW.split("\n").map(function(line){
-          const p = line.split("|");
+        _otherCache = OTHER_RAW.trim().split("\n").map(function(line){
+          const p = line.trim().split("|");
           return { name:p[0], nameBn:p[0], lat:+p[1], lon:+p[2], country:p[3], tz:p[4]||null, pop:+p[5] };
         });
       }
@@ -3093,7 +3093,8 @@
       const L = fixAngle(q + 1.915*dsin(g) + 0.020*dsin(2*g));
       const e = 23.439 - 0.00000036*Dd;
       const RA = Math.atan2(dcos(e)*dsin(L), dcos(L))*R2D/15;
-      const eqt = q/15 - fixHour(RA);
+      let eqt = q/15 - fixHour(RA);
+      if (eqt > 12) eqt -= 24; else if (eqt < -12) eqt += 24;
       const decl = darcsin(dsin(e)*dsin(L));
       return { decl, eqt };
     }
@@ -3121,7 +3122,9 @@
       const noon = dhuhrTime(jDate, lng, tz);
       const jd = jDate + noon/24 - tz/24;
       const {decl} = sunPosition(jd);
-      const angle = -darccot(factor + dtan(Math.abs(lat-decl)));
+      const zen = Math.abs(lat-decl);
+      if (zen >= 90) return null;
+      const angle = -darccot(factor + dtan(zen));
       return sunAngleTime(jDate, lat, lng, tz, angle, false);
     }
 
@@ -3157,6 +3160,15 @@
         if(isha === null && typeof m.ishaAngle !== "number" && maghrib !== null && typeof m.ishaMinutes === "number") isha = maghrib + m.ishaMinutes/60;
       }
 
+      let asr = asrTime(jDate, lat, lon, tz, factor);
+      const dhuhrT = dhuhrTime(jDate, lon, tz);
+      if(asr === null || (maghrib !== null && asr >= maghrib) || asr <= dhuhrT){
+        const clampLatA = lat < 0 ? -48 : 48;
+        asr = asrTime(jDate, clampLatA, lon, tz, factor);
+      }
+      if(fajr !== null && sunrise !== null && fajr >= sunrise) fajr = null;
+      if(isha !== null && maghrib !== null && isha <= maghrib) isha = null;
+
       if((fajr === null || isha === null) && sunrise !== null && maghrib !== null){
         let nightLength = 24 - (fixHour(maghrib) - fixHour(sunrise));
         if(nightLength <= 0 || nightLength > 24) nightLength = 8;
@@ -3179,7 +3191,7 @@
       return {
         fajr, sunrise,
         dhuhr:   dhuhrTime(jDate, lon, tz),
-        asr:     asrTime(jDate, lat, lon, tz, factor),
+        asr,
         maghrib, isha
       };
     }
@@ -3299,6 +3311,9 @@
     prayerOffsets: { fajr:{start:0,end:0}, dhuhr:{start:0,end:0}, asr:{start:0,end:0}, maghrib:{start:0,end:0}, isha:{start:0,end:0} }, // minutes, applied after Astro calc
     locationRefreshFreq: 1  // times/day the native side auto-refreshes GPS in the background (1|6|12|24) — see Settings > Auto Location Update
   }, Store.load());
+  // Older builds could persist city names with stray leading spaces (OTHER_RAW indentation).
+  if (typeof state.cityName === "string") state.cityName = state.cityName.trim();
+  if (typeof state.cityNameBn === "string") state.cityNameBn = state.cityNameBn.trim();
   // Merge safety: a returning user's saved state may predate these fields,
   // or predate individual keys within the nested objects (e.g. a future
   // prayer key added later) — shallow Object.assign above only guards the
@@ -3373,6 +3388,8 @@
       renderAutoRefreshSettings();
     }
   });
+
+  window.__refreshAutoLocationSettings = function(){ renderAutoRefreshSettings(); };
 
   function persist(){ Store.save(state); }
 
@@ -3637,13 +3654,16 @@
     // silently make Asr's card look like it runs later than the sun
     // actually allows — the opposite of what a safety margin should do.
     const endOf = (raw, key) => (raw===null || raw===undefined) ? null : raw + prayerEndBuffer(key);
+    // After midnight but before today's Fajr, the running Isha ends at TODAY's
+    // Fajr (the calendar day already rolled over); otherwise at tomorrow's.
+    const ishaEndFajr = (todayRaw.fajr!==null && todayRaw.fajr!==undefined && nowHour < todayRaw.fajr) ? todayRaw.fajr : tomorrowRaw.fajr;
     const order = [
       { key:"fajr",    icon:iconMoonStar(), start: today.fajr,    end: endOf(todayRaw.sunrise, "fajr") },
       { key:"dhuhr",   icon:iconSunHigh(),  start: today.dhuhr,   end: endOf(todayRaw.asr, "dhuhr") },
       { key:"asr",     icon:iconSunLow(),   start: today.asr,     end: endOf(todayRaw.maghrib, "asr") },
       { key:"maghrib", icon:iconSunset(),   start: today.maghrib, end: endOf(todayRaw.isha, "maghrib") },
       { key:"isha",    icon:iconStar(),     start: today.isha,
-        end: (tomorrowRaw.fajr===null || tomorrowRaw.fajr===undefined) ? null : tomorrowRaw.fajr + 24 + prayerEndBuffer("isha") }
+        end: (ishaEndFajr===null || ishaEndFajr===undefined) ? null : ishaEndFajr + 24 + prayerEndBuffer("isha") }
     ];
 
     // 'unrolled'/activeKey below is computed from `order` BEFORE the
@@ -3709,7 +3729,7 @@
       const isActive = o.key===activeKey;
       // Friday's Dhuhr slot is prayed as the Jumu'ah congregational prayer,
       // so the card should read "Jumu'ah" instead of "Dhuhr" on Fridays.
-      const isFriday = now.getDay()===5;
+      const isFriday = localNow.getDay()===5;
       const cardLabel = (o.key==="dhuhr" && isFriday) ? I18N.t("jumuah") : I18N.t(o.key);
       div.className = "card" + (isActive ? " active" : "");
       div.innerHTML =
@@ -3803,7 +3823,8 @@
     }
 
     cardsEl.innerHTML = "";
-    items.forEach(o=>{
+    // Skip any window that came out empty/inverted (e.g. very short winter days at high latitudes).
+    items.filter(o => o.start !== null && o.end !== null && o.end > o.start).forEach(o=>{
       const div = document.createElement("div");
       div.className = "nafal-card";
       div.innerHTML =
@@ -4413,10 +4434,20 @@
       const d2r = Math.PI/180;
       const a = alphaDeg*d2r, b = betaDeg*d2r, g = gammaDeg*d2r;
       const cA=Math.cos(a), sA=Math.sin(a);
-      const sB=Math.sin(b);
+      const cB=Math.cos(b), sB=Math.sin(b);
       const cG=Math.cos(g), sG=Math.sin(g);
-      const Vx = -cA*sG - sA*sB*cG;
-      const Vy = -sA*sG + cA*sB*cG;
+      // Held upright like a camera (|beta| > 65): project the back (-Z) axis.
+      // Held flat / tilted in hand (|beta| <= 65): project the device's top (+Y)
+      // axis instead — -Z points almost straight down there, so its horizontal
+      // projection flips 180 degrees as beta crosses 0.
+      let Vx, Vy;
+      if(Math.abs(betaDeg) > 65){
+        Vx = -cA*sG - sA*sB*cG;
+        Vy = -sA*sG + cA*sB*cG;
+      } else {
+        Vx = -sA*cB;
+        Vy =  cA*cB;
+      }
       let heading = Math.atan2(Vx, Vy) * (180/Math.PI);
       if(heading < 0) heading += 360;
       return heading;

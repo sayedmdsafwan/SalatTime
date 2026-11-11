@@ -129,7 +129,11 @@ object AlarmScheduler {
         return Calendar.getInstance(tz).apply { timeInMillis = atMillis }
     }
 
-    private fun widgetTickRequestCode(key: String): Int = 4300 + PRAYER_KEYS.indexOf(key)
+    // "sunrise" = Fajr's END boundary: needs its own tick, otherwise the widget
+    // keeps Fajr highlighted from sunrise until Dhuhr starts.
+    private const val SUNRISE_TICK_KEY = "sunrise"
+    private fun widgetTickRequestCode(key: String): Int =
+        if (key == SUNRISE_TICK_KEY) 4305 else 4300 + PRAYER_KEYS.indexOf(key)
 
     private fun widgetTickPendingIntent(context: Context, key: String): PendingIntent {
         val intent = Intent(context, WidgetTickReceiver::class.java)
@@ -170,12 +174,17 @@ object AlarmScheduler {
      *  data refresh doesn't need to-the-second precision, and doesn't
      *  require any special alarm permission. */
     fun scheduleDailyRecompute(context: Context) {
-        val cal = Calendar.getInstance().apply {
+        // 00:02 in the TARGET location's timezone (not the device's), so a manual
+        // city in another timezone still recomputes right after ITS midnight.
+        val nowMs = System.currentTimeMillis()
+        val recipe = readRecipe(context)
+        val cal = (if (recipe != null) calendarAtOffset(TzResolver.offsetHours(recipe, nowMs), nowMs)
+                   else Calendar.getInstance()).apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 2)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+            if (timeInMillis <= nowMs) add(Calendar.DAY_OF_YEAR, 1)
         }
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = dailyRecomputePendingIntent(context)
@@ -302,13 +311,19 @@ object AlarmScheduler {
         val tzNow = TzResolver.offsetHours(recipe, now)
         val todayCal = calendarAtOffset(tzNow, now)
         val tomorrowCal = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+        val yesterdayCal = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
 
         val tzToday = TzResolver.offsetHours(recipe, todayCal.timeInMillis)
         val tzTomorrow = TzResolver.offsetHours(recipe, tomorrowCal.timeInMillis)
+        val tzYesterday = TzResolver.offsetHours(recipe, yesterdayCal.timeInMillis)
 
         val todayRaw = Astro.computeDay(
             todayCal.get(Calendar.YEAR), todayCal.get(Calendar.MONTH) + 1, todayCal.get(Calendar.DAY_OF_MONTH),
             recipe.lat, recipe.lon, tzToday, recipe.madhhab, recipe.calcMethod
+        )
+        val yesterdayRaw = Astro.computeDay(
+            yesterdayCal.get(Calendar.YEAR), yesterdayCal.get(Calendar.MONTH) + 1, yesterdayCal.get(Calendar.DAY_OF_MONTH),
+            recipe.lat, recipe.lon, tzYesterday, recipe.madhhab, recipe.calcMethod
         )
         val tomorrowRaw = Astro.computeDay(
             tomorrowCal.get(Calendar.YEAR), tomorrowCal.get(Calendar.MONTH) + 1, tomorrowCal.get(Calendar.DAY_OF_MONTH),
@@ -325,6 +340,15 @@ object AlarmScheduler {
             "maghrib" to offsetOf(recipe, "maghrib", todayRaw.maghrib),
             "isha" to offsetOf(recipe, "isha", todayRaw.isha)
         )
+        // Yesterday's starts matter only when they spill past midnight
+        // (hourFloat >= 24, high-latitude Maghrib/Isha) and are still upcoming.
+        val yesterdayStart = mapOf(
+            "fajr" to offsetOf(recipe, "fajr", yesterdayRaw.fajr),
+            "dhuhr" to offsetOf(recipe, "dhuhr", yesterdayRaw.dhuhr),
+            "asr" to offsetOf(recipe, "asr", yesterdayRaw.asr),
+            "maghrib" to offsetOf(recipe, "maghrib", yesterdayRaw.maghrib),
+            "isha" to offsetOf(recipe, "isha", yesterdayRaw.isha)
+        )
         val tomorrowStart = mapOf(
             "fajr" to offsetOf(recipe, "fajr", tomorrowRaw.fajr),
             "dhuhr" to offsetOf(recipe, "dhuhr", tomorrowRaw.dhuhr),
@@ -338,12 +362,16 @@ object AlarmScheduler {
         // prayerEndBuffer()) exactly, DISPLAY_END_GAP included, so the
         // widget's displayed range AND its "running now" row agree with
         // what the app itself shows.
+        // After midnight but before today's Fajr, the running Isha ends at TODAY's
+        // Fajr — mirrors index.html's ishaEndFajr.
+        val nowHourTarget = todayCal.get(Calendar.HOUR_OF_DAY) + todayCal.get(Calendar.MINUTE) / 60.0
+        val ishaEndFajr = if (todayRaw.fajr != null && nowHourTarget < todayRaw.fajr) todayRaw.fajr else tomorrowRaw.fajr
         val ends = mapOf(
             "fajr" to todayRaw.sunrise?.minus(DISPLAY_END_GAP)?.plus(endBufferOf(recipe, "fajr")),
             "dhuhr" to todayRaw.asr?.minus(DISPLAY_END_GAP)?.plus(endBufferOf(recipe, "dhuhr")),
             "asr" to todayRaw.maghrib?.minus(DISPLAY_END_GAP)?.plus(endBufferOf(recipe, "asr")),
             "maghrib" to todayRaw.isha?.minus(DISPLAY_END_GAP)?.plus(endBufferOf(recipe, "maghrib")),
-            "isha" to tomorrowRaw.fajr?.plus(24.0)?.minus(DISPLAY_END_GAP)?.plus(endBufferOf(recipe, "isha"))
+            "isha" to ishaEndFajr?.plus(24.0)?.minus(DISPLAY_END_GAP)?.plus(endBufferOf(recipe, "isha"))
         )
 
         val editor = prefs(context).edit()
@@ -372,20 +400,29 @@ object AlarmScheduler {
 
         // Widget tick: armed for every prayer's next start unconditionally,
         // so the widget's active row always flips on time.
-        for (key in PRAYER_KEYS) {
-            val startToday = todayStart[key]
-            val startTomorrow = tomorrowStart[key]
-            val triggerAt = when {
-                startToday != null && hourFloatToMillis(startToday, todayCal) > now ->
-                    hourFloatToMillis(startToday, todayCal)
-                startTomorrow != null -> hourFloatToMillis(startTomorrow, tomorrowCal)
-                startToday != null -> hourFloatToMillis(startToday, todayCal) // last resort: re-arm today's slot
-                else -> null
-            }
+        // Earliest still-upcoming occurrence among yesterday's (post-midnight spill),
+        // today's and tomorrow's — so the 00:02 recompute can't overwrite a pending
+        // alarm that is about to fire for last night's Maghrib/Isha.
+        fun nextTrigger(y: Double?, t: Double?, tm: Double?): Long? = listOfNotNull(
+            y?.let { hourFloatToMillis(it, yesterdayCal) },
+            t?.let { hourFloatToMillis(it, todayCal) },
+            tm?.let { hourFloatToMillis(it, tomorrowCal) }
+        ).filter { it > now }.minOrNull()
 
+        for (key in PRAYER_KEYS) {
+            val triggerAt = nextTrigger(yesterdayStart[key], todayStart[key], tomorrowStart[key])
             if (triggerAt != null) scheduleWidgetTickAt(context, key, triggerAt)
             else cancelWidgetTick(context, key)
         }
+
+        // Fajr's END (sunrise + Fajr end buffer): flips the widget off Fajr.
+        val sunriseTrigger = nextTrigger(
+            null,
+            ends["fajr"],
+            tomorrowRaw.sunrise?.plus(endBufferOf(recipe, "fajr"))
+        )
+        if (sunriseTrigger != null) scheduleWidgetTickAt(context, SUNRISE_TICK_KEY, sunriseTrigger)
+        else cancelWidgetTick(context, SUNRISE_TICK_KEY)
 
         WidgetUpdater.refreshAll(context)
         scheduleDailyRecompute(context)

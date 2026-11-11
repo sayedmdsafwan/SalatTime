@@ -25,7 +25,8 @@ function sunPosition(jd){
   const L = fixAngle(q + 1.915*dsin(g) + 0.020*dsin(2*g));
   const e = 23.439 - 0.00000036*Dd;
   const RA = Math.atan2(dcos(e)*dsin(L), dcos(L))*R2D/15;
-  const eqt = q/15 - fixHour(RA);
+  let eqt = q/15 - fixHour(RA);
+      if (eqt > 12) eqt -= 24; else if (eqt < -12) eqt += 24;
   const decl = darcsin(dsin(e)*dsin(L));
   return { decl, eqt };
 }
@@ -53,7 +54,9 @@ function asrTime(jDate, lat, lng, tz, factor){
   const noon = dhuhrTime(jDate, lng, tz);
   const jd = jDate + noon/24 - tz/24;
   const {decl} = sunPosition(jd);
-  const angle = -darccot(factor + dtan(Math.abs(lat-decl)));
+  const zen = Math.abs(lat-decl);
+      if (zen >= 90) return null;
+      const angle = -darccot(factor + dtan(zen));
   return sunAngleTime(jDate, lat, lng, tz, angle, false);
 }
 const PRAYER_METHODS = {
@@ -81,6 +84,14 @@ function computeDay(year, month, day, lat, lon, tz, madhhab, methodKey){
     if(maghrib === null) maghrib = sunAngleTime(jDate, clampLat, lon, tz, 0.833, false);
     if(isha === null && typeof m.ishaAngle !== "number" && maghrib !== null && typeof m.ishaMinutes === "number") isha = maghrib + m.ishaMinutes/60;
   }
+  let asr = asrTime(jDate, lat, lon, tz, factor);
+  const dhuhrT = dhuhrTime(jDate, lon, tz);
+  if(asr === null || (maghrib !== null && asr >= maghrib) || asr <= dhuhrT){
+    const clampLatA = lat < 0 ? -48 : 48;
+    asr = asrTime(jDate, clampLatA, lon, tz, factor);
+  }
+  if(fajr !== null && sunrise !== null && fajr >= sunrise) fajr = null;
+  if(isha !== null && maghrib !== null && isha <= maghrib) isha = null;
   if((fajr === null || isha === null) && sunrise !== null && maghrib !== null){
     let nightLength = 24 - (fixHour(maghrib) - fixHour(sunrise));
     if(nightLength <= 0 || nightLength > 24) nightLength = 8;
@@ -94,6 +105,6 @@ function computeDay(year, month, day, lat, lon, tz, madhhab, methodKey){
     if(isha === null && typeof m.ishaAngle === "number") isha = sunAngleTime(jDate, clampLat, lon, tz, m.ishaAngle, false);
     if(isha === null && maghrib !== null && typeof m.ishaMinutes === "number") isha = maghrib + m.ishaMinutes/60;
   }
-  return { fajr, sunrise, dhuhr: dhuhrTime(jDate, lon, tz), asr: asrTime(jDate, lat, lon, tz, factor), maghrib, isha };
+  return { fajr, sunrise, dhuhr: dhuhrTime(jDate, lon, tz), asr, maghrib, isha };
 }
 module.exports = { computeDay };

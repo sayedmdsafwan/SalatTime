@@ -89,9 +89,9 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
         qiblaOverlay.layoutParams = FrameLayout.LayoutParams(0, 0)
         qiblaSensorController = QiblaSensorController(this, this)
 
-        if (savedInstanceState == null) {
-            webView.loadUrl("file:///android_asset/index.html")
-        }
+        // Always load: a recreated Activity gets a fresh, empty WebView, and all
+        // app state lives in localStorage, so reloading is both safe and required.
+        webView.loadUrl("file:///android_asset/index.html")
 
         // Modern replacement for the deprecated onBackPressed() override.
         // The web app pushes a browser-history entry whenever it navigates
@@ -215,6 +215,13 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
             pendingGeoCallback?.invoke(pendingGeoOrigin, granted, false)
             pendingGeoOrigin = null
             pendingGeoCallback = null
+        } else if (requestCode == BACKGROUND_LOCATION_PERMISSION_REQUEST_CODE) {
+            // The "Allow all the time" overlay may not fire a WebView visibilitychange,
+            // so tell the page to re-check the Auto Location Update permission hint.
+            webView.evaluateJavascript(
+                "if (typeof window.__refreshAutoLocationSettings === 'function') window.__refreshAutoLocationSettings();",
+                null
+            )
         }
     }
 

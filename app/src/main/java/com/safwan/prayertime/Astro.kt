@@ -93,7 +93,8 @@ object Astro {
         val l = fixAngle(q + 1.915 * dsin(g) + 0.020 * dsin(2 * g))
         val e = 23.439 - 0.00000036 * dd
         val ra = atan2(dcos(e) * dsin(l), dcos(l)) * R2D / 15
-        val eqt = q / 15 - fixHour(ra)
+        var eqt = q / 15 - fixHour(ra)
+        if (eqt > 12.0) eqt -= 24.0 else if (eqt < -12.0) eqt += 24.0
         val decl = darcsin(dsin(e) * dsin(l))
         return SunPos(decl, eqt)
     }
@@ -146,7 +147,9 @@ object Astro {
         val noon = dhuhrTime(jDate, lng, tz)
         val jd = jDate + noon / 24 - tz / 24
         val decl = sunPosition(jd).decl
-        val angle = -darccot(factor + dtan(abs(lat - decl)))
+        val zen = abs(lat - decl)
+        if (zen >= 90.0) return null
+        val angle = -darccot(factor + dtan(zen))
         return sunAngleTime(jDate, lat, lng, tz, angle, false)
     }
 
@@ -213,6 +216,15 @@ object Astro {
             if (isha == null && m.ishaAngle == null && maghrib != null && m.ishaMinutes != null) isha = maghrib + m.ishaMinutes / 60.0
         }
 
+        val dhuhr = dhuhrTime(jDate, lon, tz)
+        var asr = asrTime(jDate, lat, lon, tz, factor)
+        if (asr == null || (maghrib != null && asr >= maghrib) || asr <= dhuhr) {
+            val clampLat = if (lat < 0) -48.0 else 48.0
+            asr = asrTime(jDate, clampLat, lon, tz, factor)
+        }
+        if (fajr != null && sunrise != null && fajr >= sunrise) fajr = null
+        if (isha != null && maghrib != null && isha <= maghrib) isha = null
+
         if ((fajr == null || isha == null) && sunrise != null && maghrib != null) {
             var nightLength = 24 - (fixHour(maghrib) - fixHour(sunrise))
             if (nightLength <= 0 || nightLength > 24) nightLength = 8.0
@@ -234,8 +246,8 @@ object Astro {
         return Day(
             fajr = fajr,
             sunrise = sunrise,
-            dhuhr = dhuhrTime(jDate, lon, tz),
-            asr = asrTime(jDate, lat, lon, tz, factor),
+            dhuhr = dhuhr,
+            asr = asr,
             maghrib = maghrib,
             isha = isha
         )

@@ -62,6 +62,18 @@ object WidgetUpdater {
      *  timezone than the device, or a device clock whose timezone is
      *  stale). Falls back to the device's own timezone only if no offset
      *  has been recorded yet (e.g. widget added before the first sync). */
+    /** True if it's Friday at the TARGET location (same offset logic as
+     *  [computeActiveKey]) — mirrors index.html's `localNow.getDay()===5`. */
+    private fun isFridayAtTarget(p: android.content.SharedPreferences): Boolean {
+        val offsetHours = p.getFloat("current_tz_offset", Float.NaN)
+        val cal = if (!offsetHours.isNaN()) {
+            java.util.Calendar.getInstance(java.util.SimpleTimeZone((offsetHours * 3600000).toInt(), "widget_target_offset"))
+        } else {
+            java.util.Calendar.getInstance()
+        }
+        return cal.get(java.util.Calendar.DAY_OF_WEEK) == java.util.Calendar.FRIDAY
+    }
+
     private fun computeActiveKey(p: android.content.SharedPreferences): String? {
         val order = AlarmScheduler.PRAYER_KEYS
         val starts = order.map { p.getFloat("time_${it}_start", Float.NaN).toDouble() }
@@ -127,13 +139,15 @@ object WidgetUpdater {
 
         val views = RemoteViews(context.packageName, R.layout.widget_prayer_times)
         val activeKey = computeActiveKey(p)
+        val isFriday = isFridayAtTarget(p)
         for (key in AlarmScheduler.PRAYER_KEYS) {
             val start = p.getFloat("time_${key}_start", -1f)
             val end = p.getFloat("time_${key}_end", -1f)
             val nameId = ROW_NAME_ID[key] ?: continue
             val timeId = ROW_TIME_ID[key] ?: continue
             val timeBoldId = ROW_TIME_BOLD_ID[key] ?: continue
-            views.setTextViewText(nameId, names[key])
+            val rowName = if (key == "dhuhr" && isFriday) (if (lang == "bn") "জুমু'আ" else "Jumu'ah") else names[key]
+            views.setTextViewText(nameId, rowName)
             val timeText = if (start < 0f || end < 0f) "--:-- - --:--"
                 else formatHour(start, format24) + " - " + formatHour(end, format24)
             // Only one of the plain/bold twin is ever visible — the other
@@ -186,11 +200,14 @@ object WidgetUpdater {
      *  icon first — used only when the user actually taps the widget's
      *  refresh button ([PrayerWidgetProvider.ACTION_REFRESH]), so tapping
      *  it has visible "syncing" feedback. */
-    fun refreshAllAnimated(context: Context) {
+    fun refreshAllAnimated(context: Context, onDone: (() -> Unit)? = null) {
         val manager = AppWidgetManager.getInstance(context)
         val ids = manager.getAppWidgetIds(ComponentName(context, PrayerWidgetProvider::class.java))
-        if (ids.isEmpty()) return
-        animateRefreshIcon(context, manager, ids)
+        if (ids.isEmpty()) {
+            onDone?.invoke()
+            return
+        }
+        animateRefreshIcon(context, manager, ids, onDone)
     }
 
     /**
@@ -204,7 +221,7 @@ object WidgetUpdater {
      * 11 frames over ~350ms ≈ 31fps, above the ~24fps the eye reads as
      * smooth motion (350ms * 24fps ≈ 8.4, so 9 frames is the floor).
      */
-    private fun animateRefreshIcon(context: Context, manager: AppWidgetManager, ids: IntArray) {
+    private fun animateRefreshIcon(context: Context, manager: AppWidgetManager, ids: IntArray, onDone: (() -> Unit)? = null) {
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         val frameAngles = floatArrayOf(0f, 36f, 72f, 108f, 144f, 180f, 216f, 252f, 288f, 324f, 360f)
         val frameDelayMs = 35L
@@ -214,6 +231,7 @@ object WidgetUpdater {
                 // 360 == 0 visually; land back on 0 so it doesn't creep on repeated taps.
                 views.setFloat(R.id.widget_refresh, "setRotation", if (angle == 360f) 0f else angle)
                 for (id in ids) manager.updateAppWidget(id, views)
+                if (index == frameAngles.lastIndex) onDone?.invoke()
             }, frameDelayMs * index)
         }
     }

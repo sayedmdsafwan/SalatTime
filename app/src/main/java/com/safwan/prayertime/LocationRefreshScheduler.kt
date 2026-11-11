@@ -66,7 +66,12 @@ object LocationRefreshScheduler {
     // signal to help it) can genuinely take 20-30s — and the next tick is
     // always safely re-armed before this fetch even starts, so a slow or
     // failed fix here only costs one skipped refresh, never breaks the chain.
-    private const val FIX_TIMEOUT_MILLIS = 25_000L
+    // Kept under Android's ~10s broadcast limit for goAsync() receivers; if no live
+    // fix arrives in time, finishOnce() falls back to the OS's last-known location.
+    private const val FIX_TIMEOUT_MILLIS = 8_000L
+
+    // Oldest last-known fix still trusted as a fallback (2 hours).
+    private const val LAST_KNOWN_MAX_AGE_MILLIS = 2 * 60 * 60 * 1000L
 
     private fun prefs(context: Context): SharedPreferences = AlarmScheduler.prefs(context)
 
@@ -223,6 +228,7 @@ object LocationRefreshScheduler {
 
         val mainHandler = Handler(Looper.getMainLooper())
         var finished = false
+        var gotLiveFix = false
         val activeListeners = mutableListOf<LocationListener>()
 
         fun finishOnce() {
@@ -231,6 +237,9 @@ object LocationRefreshScheduler {
             for (l in activeListeners) {
                 try { lm.removeUpdates(l) } catch (_: SecurityException) {}
             }
+            if (!gotLiveFix) {
+                bestLastKnownLocation(lm)?.let { applyFixIfSignificant(context, p, it) }
+            }
             onDone()
         }
 
@@ -238,6 +247,7 @@ object LocationRefreshScheduler {
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
                     if (finished) return
+                    gotLiveFix = true
                     applyFixIfSignificant(context, p, location)
                     finishOnce()
                 }
@@ -265,6 +275,17 @@ object LocationRefreshScheduler {
         // long, and the next tick is already safely re-armed above
         // regardless of how this one ends.
         mainHandler.postDelayed({ finishOnce() }, FIX_TIMEOUT_MILLIS)
+    }
+
+    /** Most recent non-null GPS/network last-known fix within [LAST_KNOWN_MAX_AGE_MILLIS]. */
+    private fun bestLastKnownLocation(lm: LocationManager): Location? {
+        val cutoff = System.currentTimeMillis() - LAST_KNOWN_MAX_AGE_MILLIS
+        return listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .mapNotNull { provider ->
+                try { lm.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
+            }
+            .filter { it.time >= cutoff }
+            .maxByOrNull { it.time }
     }
 
     private fun applyFixIfSignificant(context: Context, p: SharedPreferences, location: Location) {

@@ -150,10 +150,14 @@ class QiblaSensorController(
             // already knows when the magnetometer feeding the fusion has
             // drifted.
             if (sensor.type != Sensor.TYPE_ROTATION_VECTOR && sensor.type != Sensor.TYPE_MAGNETIC_FIELD) return
-            val nowCalibrating = accuracy <= SensorManager.SENSOR_STATUS_UNRELIABLE
+            // ACCURACY_LOW (1) is what Android reports when a figure-8 calibration is
+            // needed, so treat it (and UNRELIABLE) as "calibrating".
+            val nowCalibrating = accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
             if (nowCalibrating != calibrating) {
                 calibrating = nowCalibrating
-                listener.onCalibrationStateChanged(calibrating)
+                // Before the first reading, onRotationMatrixReady() reports the state
+                // itself — don't fire a calibration hint for a sensor that hasn't delivered yet.
+                if (gotFirstReading) listener.onCalibrationStateChanged(calibrating)
             }
         }
     }

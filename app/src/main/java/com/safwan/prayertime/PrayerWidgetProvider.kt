@@ -29,8 +29,16 @@ class PrayerWidgetProvider : AppWidgetProvider() {
             // The refresh tap must actually refresh: re-derive today's and
             // tomorrow's times from the stored recipe (which also re-arms the
             // per-prayer tick alarms), then play the redraw animation.
-            AlarmScheduler.recomputeAndSchedule(context)
-            WidgetUpdater.refreshAllAnimated(context)
+            // goAsync() keeps the process alive until the last animation frame
+            // (posted via Handler) has been drawn.
+            val pendingResult = goAsync()
+            try {
+                AlarmScheduler.recomputeAndSchedule(context)
+            } catch (t: Throwable) {
+                pendingResult.finish()
+                throw t
+            }
+            WidgetUpdater.refreshAllAnimated(context) { pendingResult.finish() }
         }
     }
 

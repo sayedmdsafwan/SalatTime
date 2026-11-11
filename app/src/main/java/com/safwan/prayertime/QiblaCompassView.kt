@@ -49,13 +49,16 @@ class QiblaCompassView @JvmOverloads constructor(
     private var smoothedHeading: Float? = null
     private var hasReading = false
 
-    // Same constants as index.html's adaptiveSmoothing()/RENDER_EASE — kept
-    // numerically identical so the native compass feels the same as the JS
-    // one did, not just "similarly smooth".
-    private val smoothingMin = 0.15f
-    private val smoothingMax = 0.55f
-    private val smoothingRampDeg = 25f
-    private val renderEase = 0.35f
+    // SINGLE time-based smoothing stage (runs once per display frame).
+    // Previously a per-sensor-event low-pass (factor 0.15-0.55) was stacked
+    // on top of a per-frame ease: two filters in series added ~150-200ms of
+    // lag and made the feel depend on the sensor's event rate. The rotation
+    // vector is already fused/filtered by the OS, so only light damping is
+    // needed. Time constant shrinks as the error grows: ~70ms for tiny
+    // jitter (stays calm), ~20ms for fast turns (keeps up with the phone).
+    private val tauSlowMs = 70f
+    private val tauFastMs = 20f
+    private val tauRampDeg = 20f
 
     private var lastFrameTimeNanos = 0L
     private var running = false
@@ -68,9 +71,18 @@ class QiblaCompassView @JvmOverloads constructor(
                 val dtMs = if (lastFrameTimeNanos == 0L) 16.7
                     else min((frameTimeNanos - lastFrameTimeNanos) / 1_000_000.0, 100.0)
                 lastFrameTimeNanos = frameTimeNanos
-                val frameFactor = (1 - Math.pow((1 - renderEase).toDouble(), dtMs / 16.7)).toFloat()
-                needleRotation += shortestDelta(needleRotation, targetRotation) * frameFactor
-                invalidate()
+                val delta = shortestDelta(needleRotation, targetRotation)
+                val t = min(abs(delta) / tauRampDeg, 1f)
+                val tauMs = tauSlowMs - (tauSlowMs - tauFastMs) * t
+                val frameFactor = (1.0 - Math.exp(-dtMs / tauMs.toDouble())).toFloat()
+                // Snap when practically converged and skip the redraw — saves
+                // battery and avoids sub-pixel shimmer when the phone is still.
+                if (abs(delta) < 0.02f) {
+                    if (delta != 0f) { needleRotation = targetRotation; invalidate() }
+                } else {
+                    needleRotation += delta * frameFactor
+                    invalidate()
+                }
             } else {
                 lastFrameTimeNanos = frameTimeNanos
             }
@@ -86,12 +98,10 @@ class QiblaCompassView @JvmOverloads constructor(
             needleRotation = qiblaBearingDeg - headingDeg
             targetRotation = needleRotation
         } else {
-            val prev = smoothedHeading!!
-            val rawDelta = shortestDelta(prev, headingDeg)
-            val factor = adaptiveSmoothing(rawDelta)
-            val next = (prev + rawDelta * factor + 360f) % 360f
-            smoothedHeading = next
-            targetRotation += shortestDelta(targetRotation, qiblaBearingDeg - next)
+            // No extra filtering here — easing happens once, per frame, in
+            // frameCallback. Just move the target along the shortest path.
+            smoothedHeading = headingDeg
+            targetRotation += shortestDelta(targetRotation, qiblaBearingDeg - headingDeg)
         }
         hasReading = true
     }
@@ -136,11 +146,6 @@ class QiblaCompassView @JvmOverloads constructor(
         return d
     }
 
-    private fun adaptiveSmoothing(deltaDeg: Float): Float {
-        val t = min(abs(deltaDeg) / smoothingRampDeg, 1f)
-        return smoothingMin + (smoothingMax - smoothingMin) * t
-    }
-
     // ---- drawing ----
     // Colors resolved once per theme change rather than on every onDraw,
     // since ContextCompat.getColor() is a resource-table lookup.
@@ -149,6 +154,8 @@ class QiblaCompassView @JvmOverloads constructor(
     private var cInk = 0
     private var cMuted = 0
     private var cHair = 0
+    private var cBrand = 0
+    private val targetPath = Path()
 
     init {
         refreshColors()
@@ -160,6 +167,7 @@ class QiblaCompassView @JvmOverloads constructor(
         cInk = ContextCompat.getColor(context, if (isDark) R.color.qibla_ink_dark else R.color.qibla_ink_light)
         cMuted = ContextCompat.getColor(context, if (isDark) R.color.qibla_muted_dark else R.color.qibla_muted_light)
         cHair = ContextCompat.getColor(context, if (isDark) R.color.qibla_hair_dark else R.color.qibla_hair_light)
+        cBrand = ContextCompat.getColor(context, R.color.brand)
     }
 
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -217,14 +225,13 @@ class QiblaCompassView @JvmOverloads constructor(
     private fun drawTargetMarker(canvas: Canvas, cx: Float, targetH: Float) {
         val triH = targetH * (11f / 15f)
         val triHalfW = triH * (7f / 11f)
-        targetPaint.color = ContextCompat.getColor(context, R.color.brand)
-        val path = Path().apply {
-            moveTo(cx - triHalfW, triH)
-            lineTo(cx + triHalfW, triH)
-            lineTo(cx, 0f)
-            close()
-        }
-        canvas.drawPath(path, targetPaint)
+        targetPaint.color = cBrand
+        targetPath.reset()
+        targetPath.moveTo(cx - triHalfW, triH)
+        targetPath.lineTo(cx + triHalfW, triH)
+        targetPath.lineTo(cx, 0f)
+        targetPath.close()
+        canvas.drawPath(targetPath, targetPaint)
     }
 
     private fun drawRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {

@@ -45,6 +45,9 @@ const CASES = [
     expect:{fajr:6.509250807072774, sunrise:7.99994564518368, dhuhr:12.948305332629683, asr:15.598067738897027, maghrib:17.896665020075687, isha:19.303447018639396} },
   { name:"reykjavik_highlat_mwl", lat:64.1466,  lon:-21.9426,  tz:0,   y:2026,m:6,d:21,  madhhab:"shafi",  method:"mwl",
     expect:{fajr:1.7790875346176658, sunrise:2.9219446774748086, dhuhr:13.4935106856271, asr:18.374592786855132, maghrib:24.065076693779393, isha:25.207933836636535} },
+  // Regression for the March 21-22 equation-of-time wrap-around (eqt used to be ~+23.9h instead of ~-0.1h)
+  { name:"dhaka_vernal_equinox_mar22", lat:23.8103,  lon:90.4125,   tz:6,   y:2026,m:3,d:22,  madhhab:"hanafi", method:"karachi",
+    expect:{fajr:4.751784654790842, sunrise:6.008428155667913, dhuhr:12.088219961813632, asr:16.46906083203147, maghrib:18.16801176795935, isha:19.42465526883642} },
 ];
 
 let failures = 0;
