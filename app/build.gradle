@@ -11,12 +11,27 @@ android {
         applicationId "com.safwan.prayertime"
         minSdk 21
         targetSdk 34
-        versionCode 3
-        versionName "1.1.1"
+        versionCode 4
+        versionName "1.2"
+    }
+
+    signingConfigs {
+        release {
+            def kpFile = new File(rootProject.projectDir.parentFile, "keystore.properties")
+            if (kpFile.exists()) {
+                def props = new Properties()
+                kpFile.withInputStream { props.load(it) }
+                storeFile new File(rootProject.projectDir.parentFile, props.getProperty("storeFile", "release.keystore"))
+                storePassword props.getProperty("storePassword")
+                keyAlias props.getProperty("keyAlias")
+                keyPassword props.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

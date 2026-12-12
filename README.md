@@ -12,13 +12,17 @@
 
 <br><br>
 
-<a href="https://github.com/sayedmdsafwan/SalatTime/releases/latest/download/SalatTime-debug.apk">
+<a href="https://github.com/sayedmdsafwan/SalatTime/releases/latest/download/SalatTime-release.apk">
   <img alt="Download the latest APK" src="https://img.shields.io/badge/%E2%AC%87%20Download%20APK-1D6B54?style=for-the-badge&logo=android&logoColor=white" height="42">
+</a>
+&nbsp;&nbsp;
+<a href="https://sayedmdsafwan.github.io/SalatTime/">
+  <img alt="Open Web App (PWA)" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20Web%20App%20(PWA)-0F172A?style=for-the-badge&logo=googlechrome&logoColor=white" height="42">
 </a>
 
 <br>
 
-<a href="https://sayedmdsafwan.github.io/SalatTime/"><strong>🌐 Try the live demo</strong></a> · [All releases](https://github.com/sayedmdsafwan/SalatTime/releases) · [Report a bug](https://github.com/sayedmdsafwan/SalatTime/issues)
+<a href="https://sayedmdsafwan.github.io/SalatTime/"><strong>🌐 Open Web App (PWA)</strong></a> · [All releases](https://github.com/sayedmdsafwan/SalatTime/releases) · [Report a bug](https://github.com/sayedmdsafwan/SalatTime/issues)
 
 </div>
 
@@ -53,12 +57,16 @@ a magnetometer, it falls back to a static bearing you can read off and follow on
 
 ## 📲 Install
 
-1. Open the [latest APK](https://github.com/sayedmdsafwan/SalatTime/releases/latest/download/SalatTime-debug.apk) on your Android phone.
+### Option 1: Android APK (Signed Release)
+1. Open the [latest signed release APK](https://github.com/sayedmdsafwan/SalatTime/releases/latest/download/SalatTime-release.apk) on your Android phone.
 2. If Android asks, allow **Install unknown apps** for your browser or file manager.
 3. Tap **Install**, then open **Salat Time**.
 
-> This is a debug build published for easy testing, so Play Protect may show a warning.
+> This is a signed release build using the unified SafwanApps release certificate.
 > The app has no analytics and no network SDKs; the full source is in this repository.
+
+### Option 2: Installable Web App (PWA)
+Open [Salat Time Web App (PWA)](https://sayedmdsafwan.github.io/SalatTime/) directly in your mobile or desktop browser and tap **Install App** at the bottom to install it offline on your home screen.
 
 ## 🧭 Features in detail
 
@@ -115,7 +123,7 @@ Each file explains its own reasoning in a header comment; this table is only a m
 │   │   └── QiblaCompassView.kt      ← the native compass dial and needle over the WebView's Qibla screen
 │   ├── res/                         ← icon, theme, widget layout, widget-provider metadata
 │   └── AndroidManifest.xml          ← permissions (location incl. background), receivers/providers
-├── docs/                            ← landing page + browser demo (GitHub Pages); docs/app/index.html mirrors assets/index.html
+├── docs/                            ← installable offline PWA hosted on GitHub Pages (index.html, manifest.webmanifest, sw.js)
 ├── tools/                           ← developer-only prayer-maths regression tests (not part of the app)
 ├── app/src/test/                    ← AstroTest.kt, the Kotlin half of the same tests
 └── build.gradle, settings.gradle, gradle/wrapper/
