@@ -4,18 +4,25 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.OnBackPressedCallback
+import android.view.View
 import android.webkit.GeolocationPermissions
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.util.Locale
 
@@ -47,6 +54,9 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
     lateinit var webView: WebView
         private set
 
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var statusBarScrim: View
+    private lateinit var contentContainer: FrameLayout
     private lateinit var qiblaOverlay: FrameLayout
     private lateinit var qiblaCompassView: QiblaCompassView
     private lateinit var qiblaSensorController: QiblaSensorController
@@ -71,8 +81,37 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        rootContainer = findViewById(R.id.root_container)
+        statusBarScrim = findViewById(R.id.status_bar_scrim)
+        contentContainer = findViewById(R.id.content_container)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val i = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            val sp = statusBarScrim.layoutParams
+            if (sp.height != i.top) {
+                sp.height = i.top
+                statusBarScrim.layoutParams = sp
+            }
+            val cp = contentContainer.layoutParams as FrameLayout.LayoutParams
+            if (cp.leftMargin != i.left || cp.topMargin != i.top ||
+                cp.rightMargin != i.right || cp.bottomMargin != i.bottom
+            ) {
+                cp.setMargins(i.left, i.top, i.right, i.bottom)
+                contentContainer.layoutParams = cp
+            }
+            WindowInsetsCompat.CONSUMED
+        }
 
         webView = findViewById(R.id.webview)
         setupWebView()
@@ -274,6 +313,18 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
         super.onPause()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (qiblaScreenVisible && ::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript(
+                    "if (typeof window.__qiblaNativeRefreshRect === 'function') window.__qiblaNativeRefreshRect();",
+                    null
+                )
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         webView.onResume()
@@ -329,6 +380,13 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
         qiblaScreenVisible = visible
         qiblaShowingWorking = false
         qiblaCompassView.setDarkMode(dark)
+        rootContainer.setBackgroundColor(
+            ContextCompat.getColor(
+                this,
+                if (dark) R.color.qibla_paper_dark else R.color.qibla_paper_light
+            )
+        )
+        WindowCompat.getInsetsController(window, rootContainer).isAppearanceLightNavigationBars = !dark
         if (visible) {
             val (lat, lon) = qiblaLatLon() ?: run {
                 // Recipe not synced yet (e.g. onboarding not finished) —
@@ -473,7 +531,7 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
     private fun qiblaString(resId: Int, vararg args: Any): String {
         val lang = AlarmScheduler.prefs(this).getString("lang", "en") ?: "en"
         val config = Configuration(resources.configuration)
-        config.setLocale(Locale(lang))
+        config.setLocale(Locale.forLanguageTag(lang))
         return createConfigurationContext(config).resources.getString(resId, *args)
     }
 

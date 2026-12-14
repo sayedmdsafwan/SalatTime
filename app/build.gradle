@@ -1,18 +1,17 @@
 plugins {
     id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
 }
 
 android {
-    namespace 'com.safwan.prayertime'
-    compileSdk 34
+    namespace = 'com.safwan.prayertime'
+    compileSdk = 37
 
     defaultConfig {
-        applicationId "com.safwan.prayertime"
-        minSdk 21
-        targetSdk 34
-        versionCode 4
-        versionName "1.2"
+        applicationId = "com.safwan.prayertime"
+        minSdk = 21
+        targetSdk = 37
+        versionCode = 5
+        versionName = "1.2.1"
     }
 
     signingConfigs {
@@ -21,41 +20,38 @@ android {
             if (kpFile.exists()) {
                 def props = new Properties()
                 kpFile.withInputStream { props.load(it) }
-                storeFile new File(rootProject.projectDir.parentFile, props.getProperty("storeFile", "release.keystore"))
-                storePassword props.getProperty("storePassword")
-                keyAlias props.getProperty("keyAlias")
-                keyPassword props.getProperty("keyPassword")
+                storeFile = new File(rootProject.projectDir.parentFile, props.getProperty("storeFile", "release.keystore"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
             }
         }
     }
 
     buildTypes {
         release {
-            signingConfig signingConfigs.release
-            minifyEnabled false
+            signingConfig = signingConfigs.release
+            minifyEnabled = false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = '17'
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     buildFeatures {
-        viewBinding true
+        viewBinding = true
     }
 }
 
 dependencies {
-    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.core:core-ktx:1.16.0'
+    implementation 'androidx.activity:activity-ktx:1.10.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'
-    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'androidx.webkit:webkit:1.13.0'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     // Plain JVM unit tests only (see app/src/test/) — Astro.kt has no
     // Android framework dependency, so these run via `./gradlew test`
