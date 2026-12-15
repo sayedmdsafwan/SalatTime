@@ -47,6 +47,24 @@ object AlarmScheduler {
 
     const val PREFS_NAME = "salat_widget_prefs"
     val PRAYER_KEYS = listOf("fajr", "dhuhr", "asr", "maghrib", "isha")
+    val BUFFER_PRAYERS = setOf("dhuhr", "asr", "maghrib", "isha")
+    const val BUFFER_MIN = 0.0
+    const val BUFFER_MAX = 3.0
+
+    /** Enforces safe start-only buffer bounds (0..+3 min for Dhuhr, Asr,
+     *  Maghrib, Isha; Fajr always 0; all end buffers always 0) so legacy
+     *  prefs or malformed bridge payloads can never shift Fajr/Sehri or move
+     *  any prayer start earlier than astronomical entry. */
+    fun sanitizeOffsets(raw: Map<String, PrayerOffset>): Map<String, PrayerOffset> =
+        PRAYER_KEYS.associateWith { key ->
+            if (key !in BUFFER_PRAYERS) {
+                PrayerOffset(0.0, 0.0)
+            } else {
+                val s = raw[key]?.start ?: 0.0
+                val clamped = if (s.isFinite()) kotlin.math.round(s).coerceIn(BUFFER_MIN, BUFFER_MAX) else 0.0
+                PrayerOffset(start = clamped, end = 0.0)
+            }
+        }
 
     // Mirrors index.html's DISPLAY_END_GAP: how much to shave off a prayer's
     // printed END when it is astronomically identical to the next prayer's
@@ -129,11 +147,20 @@ object AlarmScheduler {
         return Calendar.getInstance(tz).apply { timeInMillis = atMillis }
     }
 
-    // "sunrise" = Fajr's END boundary: needs its own tick, otherwise the widget
-    // keeps Fajr highlighted from sunrise until Dhuhr starts.
+    // "sunrise" = Fajr's END boundary; "end_dhuhr"/"end_asr"/"end_maghrib" =
+    // raw astronomical ends armed only when the following prayer has a >0
+    // start buffer so the widget drops the finished prayer's highlight on time.
     private const val SUNRISE_TICK_KEY = "sunrise"
-    private fun widgetTickRequestCode(key: String): Int =
-        if (key == SUNRISE_TICK_KEY) 4305 else 4300 + PRAYER_KEYS.indexOf(key)
+    private const val END_DHUHR_TICK_KEY = "end_dhuhr"
+    private const val END_ASR_TICK_KEY = "end_asr"
+    private const val END_MAGHRIB_TICK_KEY = "end_maghrib"
+    private fun widgetTickRequestCode(key: String): Int = when (key) {
+        SUNRISE_TICK_KEY -> 4305
+        END_DHUHR_TICK_KEY -> 4306
+        END_ASR_TICK_KEY -> 4307
+        END_MAGHRIB_TICK_KEY -> 4308
+        else -> 4300 + PRAYER_KEYS.indexOf(key)
+    }
 
     private fun widgetTickPendingIntent(context: Context, key: String): PendingIntent {
         val intent = Intent(context, WidgetTickReceiver::class.java)
@@ -205,10 +232,11 @@ object AlarmScheduler {
         editor.putString("recipe_location_mode", recipe.locationMode ?: "")
         editor.putString("recipe_madhhab", recipe.madhhab)
         editor.putString("recipe_calc_method", recipe.calcMethod)
+        val cleanOffsets = sanitizeOffsets(recipe.offsets)
         for (key in PRAYER_KEYS) {
-            val o = recipe.offsets[key] ?: PrayerOffset()
+            val o = cleanOffsets[key] ?: PrayerOffset()
             editor.putFloat("recipe_offset_${key}_start", o.start.toFloat())
-            editor.putFloat("recipe_offset_${key}_end", o.end.toFloat())
+            editor.putFloat("recipe_offset_${key}_end", 0f)
         }
         editor.putString("lang", recipe.lang)
         editor.putString("time_format", recipe.timeFormat)
@@ -232,12 +260,13 @@ object AlarmScheduler {
             // Astro.METHODS[methodKey] would miss and silently fall back to
             // Karachi the next time this fires before the app is reopened.
             .let { if (it == "makkah") "makkah90" else it }
-        val offsets = PRAYER_KEYS.associateWith {
+        val rawOffsets = PRAYER_KEYS.associateWith {
             PrayerOffset(
                 start = p.getFloat("recipe_offset_${it}_start", 0f).toDouble(),
                 end = p.getFloat("recipe_offset_${it}_end", 0f).toDouble()
             )
         }
+        val offsets = sanitizeOffsets(rawOffsets)
         val lang = p.getString("lang", "en") ?: "en"
         val timeFormat = p.getString("time_format", "12") ?: "12"
         val nearestTz = p.getString("recipe_nearest_tz", "")?.ifEmpty { null }
@@ -266,16 +295,15 @@ object AlarmScheduler {
      *  added at all. */
     private fun offsetOf(recipe: PrayerRecipe, key: String, value: Double?): Double? {
         if (value == null) return null
-        val minutes = recipe.offsets[key]?.start ?: 0.0
+        if (key !in BUFFER_PRAYERS) return value + START_SAFETY_BUFFER
+        val rawMinutes = recipe.offsets[key]?.start ?: 0.0
+        val minutes = if (rawMinutes.isFinite()) kotlin.math.round(rawMinutes).coerceIn(BUFFER_MIN, BUFFER_MAX) else 0.0
         return value + START_SAFETY_BUFFER + minutes / 60.0
     }
 
-    /** The user's own per-prayer END buffer (Settings > Add Buffer Time),
-     *  in hours — mirrors index.html's prayerEndBuffer(). Independent of
-     *  [offsetOf]'s start-side nudge; shifts where a prayer's window (and
-     *  the widget's "running now" row) is treated as over. */
-    private fun endBufferOf(recipe: PrayerRecipe, key: String): Double =
-        (recipe.offsets[key]?.end ?: 0.0) / 60.0
+    /** End buffers are intentionally disabled (0.0) so astronomical end
+     *  boundaries are never altered. */
+    private fun endBufferOf(@Suppress("UNUSED_PARAMETER") recipe: PrayerRecipe, @Suppress("UNUSED_PARAMETER") key: String): Double = 0.0
 
     /**
      * The heart of the rewrite: re-derives today's and tomorrow's prayer
@@ -415,14 +443,29 @@ object AlarmScheduler {
             else cancelWidgetTick(context, key)
         }
 
-        // Fajr's END (sunrise + Fajr end buffer): flips the widget off Fajr.
+        // Fajr's END (sunrise): flips the widget off Fajr.
         val sunriseTrigger = nextTrigger(
             null,
             ends["fajr"],
-            tomorrowRaw.sunrise?.plus(endBufferOf(recipe, "fajr"))
+            tomorrowRaw.sunrise
         )
         if (sunriseTrigger != null) scheduleWidgetTickAt(context, SUNRISE_TICK_KEY, sunriseTrigger)
         else cancelWidgetTick(context, SUNRISE_TICK_KEY)
+
+        // Raw end-boundary ticks for Dhuhr/Asr/Maghrib when the following
+        // prayer has a positive start buffer (+1..+3 min), so the widget
+        // immediately clears the finished prayer's highlight during the gap.
+        val bufferedEndTicks = listOf(
+            Triple(END_DHUHR_TICK_KEY, "asr", Triple(yesterdayRaw.asr, todayRaw.asr, tomorrowRaw.asr)),
+            Triple(END_ASR_TICK_KEY, "maghrib", Triple(yesterdayRaw.maghrib, todayRaw.maghrib, tomorrowRaw.maghrib)),
+            Triple(END_MAGHRIB_TICK_KEY, "isha", Triple(yesterdayRaw.isha, todayRaw.isha, tomorrowRaw.isha))
+        )
+        for ((tickKey, nextPrayerKey, rawTriple) in bufferedEndTicks) {
+            val nextBuf = recipe.offsets[nextPrayerKey]?.start ?: 0.0
+            val trig = if (nextBuf > 0.0) nextTrigger(rawTriple.first, rawTriple.second, rawTriple.third) else null
+            if (trig != null) scheduleWidgetTickAt(context, tickKey, trig)
+            else cancelWidgetTick(context, tickKey)
+        }
 
         WidgetUpdater.refreshAll(context)
         scheduleDailyRecompute(context)

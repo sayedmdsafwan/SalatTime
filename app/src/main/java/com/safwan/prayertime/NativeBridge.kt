@@ -34,10 +34,11 @@ class NativeBridge(private val activity: MainActivity) {
             val obj = JSONObject(json)
 
             val offsetsObj = obj.optJSONObject("offsets") ?: JSONObject()
-            val offsets = AlarmScheduler.PRAYER_KEYS.associateWith { key ->
+            val rawOffsets = AlarmScheduler.PRAYER_KEYS.associateWith { key ->
                 val o = offsetsObj.optJSONObject(key)
                 PrayerOffset(start = o?.optDouble("start", 0.0) ?: 0.0, end = o?.optDouble("end", 0.0) ?: 0.0)
             }
+            val offsets = AlarmScheduler.sanitizeOffsets(rawOffsets)
 
             if (!obj.has("lat") || !obj.has("lon") || obj.isNull("lat") || obj.isNull("lon")) {
                 // No location on record yet (e.g. onboarding not finished) —

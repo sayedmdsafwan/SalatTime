@@ -69,6 +69,23 @@ class AstroTest {
         }
     }
 
+    @Test
+    fun sanitizeOffsets_enforcesSafeStartOnlyBounds() {
+        val dirty = mapOf(
+            "fajr" to PrayerOffset(start = 3.0, end = -2.0),
+            "dhuhr" to PrayerOffset(start = 10.0, end = 4.0),
+            "asr" to PrayerOffset(start = -5.0, end = -1.0),
+            "maghrib" to PrayerOffset(start = 2.4, end = 3.0),
+            "isha" to PrayerOffset(start = Double.NaN, end = 2.0)
+        )
+        val clean = AlarmScheduler.sanitizeOffsets(dirty)
+        assertEquals(PrayerOffset(0.0, 0.0), clean["fajr"])
+        assertEquals(PrayerOffset(3.0, 0.0), clean["dhuhr"])
+        assertEquals(PrayerOffset(0.0, 0.0), clean["asr"])
+        assertEquals(PrayerOffset(2.0, 0.0), clean["maghrib"])
+        assertEquals(PrayerOffset(0.0, 0.0), clean["isha"])
+    }
+
     private fun assertClose(label: String, expected: Double?, actual: Double?) {
         if (expected == null || actual == null) {
             assertEquals(label, expected, actual)

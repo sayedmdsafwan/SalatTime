@@ -170,10 +170,24 @@
       z-index:1;
     }
     .sun-svg{width:100%;height:auto;display:block;}
-    .sun-times-row{display:flex;justify-content:space-between;margin-top:2px;padding:0 6px;}
-    .sun-times-row .st{text-align:center;}
-    .sun-times-row .st .lbl{font-size:9.5px;text-transform:uppercase;letter-spacing:0.8px;opacity:0.7;}
-    .sun-times-row .st .val{font-size:13px;font-weight:700;margin-top:1px;font-variant-numeric:tabular-nums;}
+    .sun-times-row{
+      display:grid;
+      grid-template-columns:1fr auto 1fr;
+      align-items:end;
+      gap:6px;
+      margin-top:2px;
+      padding:0 4px;
+    }
+    .sun-times-row .st{text-align:left;min-width:0;}
+    .sun-times-row .st.st-right{text-align:right;}
+    .sun-times-row .st.st-center{text-align:center;padding:0 4px;}
+    .sun-times-row .st .lbl{font-size:9.5px;text-transform:uppercase;letter-spacing:0.8px;opacity:0.7;white-space:nowrap;}
+    .sun-times-row .st .val{font-size:13px;font-weight:700;margin-top:1px;font-variant-numeric:tabular-nums;white-space:nowrap;}
+    .sun-times-row .st.st-center .lbl{font-size:9.5px;font-weight:700;letter-spacing:0.5px;opacity:0.9;}
+    html[lang="bn"] .sun-times-row .st.st-center .lbl{font-family:"Hind Siliguri",sans-serif;font-size:10.5px;letter-spacing:0;text-transform:none;}
+    .sun-times-row .st.st-center .val{font-size:14px;font-weight:800;letter-spacing:0.35px;}
+    .sun-times-row .st.st-center.is-prohibited .lbl{color:#FFD08A;opacity:1;}
+    .sun-times-row .st.st-center.is-prohibited .val{color:#FFE7BF;}
 
     /* ============================================================
        PRAYER CARDS — a quiet, ink-on-paper margin timeline. The
@@ -248,6 +262,12 @@
     .prohibited-card{
       flex:1;min-width:0;background:var(--warn-soft);border-radius:14px;
       padding:12px 6px;text-align:center;
+      border:1.5px solid transparent;
+      transition:border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .prohibited-card.active{
+      border-color:var(--warn);
+      box-shadow:0 4px 12px -4px rgba(179,69,47,0.35);
     }
     .prohibited-card-label{font-size:11.5px;font-weight:700;color:var(--warn-ink);opacity:0.85;}
     html[lang="bn"] .prohibited-card-label{font-family:"Hind Siliguri",sans-serif;font-weight:700;}
@@ -430,25 +450,18 @@
       padding:7px 14px;border-radius:8px;font-size:12.5px;font-weight:700;color:var(--muted);
     }
     .segmented button.active{background:var(--accent);color:#fff;}
-    /* Buffer-time controls: independent +/- steppers for a prayer's start
-       and end time, each any signed minute value. .offset-row stacks its
-       name above the two fields since a single option-row line is too
-       narrow for both steppers side by side. */
-    .offset-row{flex-direction:column;align-items:stretch;gap:10px;}
-    .buffer-controls{display:flex;gap:10px;}
-    .buffer-field{
-      flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;
-      background:var(--paper);border:1px solid var(--hair);border-radius:11px;padding:8px 6px;
-    }
-    .buffer-label{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;}
-    .stepper{display:flex;align-items:center;gap:10px;}
+    /* Buffer-time controls: start-only (+0 to +3 min) stepper for Dhuhr,
+       Asr, Maghrib, and Isha. Single horizontal row per prayer. */
+    .offset-row{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;}
+    .stepper{display:flex;align-items:center;gap:10px;flex-shrink:0;}
     .stepper-btn{
       width:28px;height:28px;border-radius:8px;background:var(--paper-card);border:1px solid var(--hair);
       font-size:16px;font-weight:700;color:var(--accent);display:flex;align-items:center;justify-content:center;
       line-height:1;flex-shrink:0;
     }
-    .stepper-btn:active{background:var(--accent);color:#fff;}
-    .stepper-val{min-width:34px;text-align:center;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;}
+    .stepper-btn:active:not(:disabled){background:var(--accent);color:#fff;}
+    .stepper-btn:disabled{opacity:0.35;cursor:not-allowed;}
+    .stepper-val{min-width:42px;text-align:center;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;}
 
     /* Auto Location Update (Settings > Location) — was a bare block div
        with no layout of its own, so its heading/hint/segmented
@@ -601,7 +614,11 @@
             <div class="lbl" data-i18n="sunrise">Sunrise</div>
             <div class="val" id="sun-sunrise">—</div>
           </div>
-          <div class="st">
+          <div class="st st-center" id="sun-countdown">
+            <div class="lbl" id="sun-countdown-lbl">—</div>
+            <div class="val" id="sun-countdown-val">--:--:--</div>
+          </div>
+          <div class="st st-right">
             <div class="lbl" data-i18n="sunsetLabel">Sunset</div>
             <div class="val" id="sun-sunset">—</div>
           </div>
@@ -758,110 +775,37 @@
 
       <div class="settings-section">
         <div class="settings-heading" data-i18n="offsetsSection">Add Buffer Time</div>
-        <p class="adv-help" data-i18n="offsetsHint">Nudge a prayer's start or end time earlier (−) or later (+) by any number of minutes, as your own safety margin.</p>
-        <div class="option-row offset-row" data-offset-prayer="fajr">
-          <div class="txt" data-i18n="fajr">Fajr</div>
-          <div class="buffer-controls">
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferStart">Start</span>
-              <div class="stepper" data-offset-group="fajr" data-offset-field="start">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="fajr-start">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferEnd">End</span>
-              <div class="stepper" data-offset-group="fajr" data-offset-field="end">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="fajr-end">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <p class="adv-help" data-i18n="offsetsHint">Add a +1 to +3 minute safety delay to Dhuhr, Asr, Maghrib, or Isha start times. Fajr is kept exact to protect Sehri end time.</p>
         <div class="option-row offset-row" data-offset-prayer="dhuhr">
           <div class="txt" data-i18n="dhuhr">Dhuhr</div>
-          <div class="buffer-controls">
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferStart">Start</span>
-              <div class="stepper" data-offset-group="dhuhr" data-offset-field="start">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="dhuhr-start">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferEnd">End</span>
-              <div class="stepper" data-offset-group="dhuhr" data-offset-field="end">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="dhuhr-end">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
+          <div class="stepper" data-offset-group="dhuhr" data-offset-field="start">
+            <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
+            <span class="stepper-val" data-offset-display="dhuhr-start">0m</span>
+            <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
           </div>
         </div>
         <div class="option-row offset-row" data-offset-prayer="asr">
           <div class="txt" data-i18n="asr">Asr</div>
-          <div class="buffer-controls">
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferStart">Start</span>
-              <div class="stepper" data-offset-group="asr" data-offset-field="start">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="asr-start">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferEnd">End</span>
-              <div class="stepper" data-offset-group="asr" data-offset-field="end">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="asr-end">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
+          <div class="stepper" data-offset-group="asr" data-offset-field="start">
+            <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
+            <span class="stepper-val" data-offset-display="asr-start">0m</span>
+            <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
           </div>
         </div>
         <div class="option-row offset-row" data-offset-prayer="maghrib">
           <div class="txt" data-i18n="maghrib">Maghrib</div>
-          <div class="buffer-controls">
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferStart">Start</span>
-              <div class="stepper" data-offset-group="maghrib" data-offset-field="start">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="maghrib-start">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferEnd">End</span>
-              <div class="stepper" data-offset-group="maghrib" data-offset-field="end">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="maghrib-end">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
+          <div class="stepper" data-offset-group="maghrib" data-offset-field="start">
+            <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
+            <span class="stepper-val" data-offset-display="maghrib-start">0m</span>
+            <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
           </div>
         </div>
         <div class="option-row offset-row" data-offset-prayer="isha">
           <div class="txt" data-i18n="isha">Isha</div>
-          <div class="buffer-controls">
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferStart">Start</span>
-              <div class="stepper" data-offset-group="isha" data-offset-field="start">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="isha-start">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
-            <div class="buffer-field">
-              <span class="buffer-label" data-i18n="bufferEnd">End</span>
-              <div class="stepper" data-offset-group="isha" data-offset-field="end">
-                <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
-                <span class="stepper-val" data-offset-display="isha-end">0</span>
-                <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
-              </div>
-            </div>
+          <div class="stepper" data-offset-group="isha" data-offset-field="start">
+            <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease">−</button>
+            <span class="stepper-val" data-offset-display="isha-start">0m</span>
+            <button type="button" class="stepper-btn" data-step="1" aria-label="Increase">+</button>
           </div>
         </div>
       </div>
@@ -1018,9 +962,13 @@
         ariaRefresh:"Refresh prayer times",
         ariaSettings:"Open settings",
         offsetsSection:"Add Buffer Time",
-        offsetsHint:"Nudge a prayer's start or end time earlier (−) or later (+) by any number of minutes, as your own safety margin.",
+        offsetsHint:"Add a +1 to +3 minute safety delay to Dhuhr, Asr, Maghrib, or Isha start times. Fajr is kept exact to protect Sehri end time.",
         bufferStart:"Start",
         bufferEnd:"End",
+        countdownLeft:"{name} left",
+        countdownIn:"{name} in",
+        countdownProhibited:"Prohibited",
+        countdownProhibitedAsr:"Prohibited · Asr",
         displaySection:"Display",
         darkMode:"Dark Mode",
         timeFormat:"Time Format",
@@ -1115,9 +1063,13 @@
         ariaRefresh:"নামাজের সময় রিফ্রেশ করুন",
         ariaSettings:"সেটিংস খুলুন",
         offsetsSection:"সতর্কতামূলক সময় যুক্ত করুন",
-        offsetsHint:"শুরু বা শেষ সময় মিনিট হিসেবে আগে (−) বা পরে (+) ইচ্ছামতো সরিয়ে নিজের নিরাপত্তা মার্জিন সেট করুন।",
+        offsetsHint:"যোহর, আসর, মাগরিব বা এশার শুরুর সময়ে +১ থেকে +৩ মিনিট সতর্কতামূলক সময় যুক্ত করুন। সেহরির শেষ সময়ের নিরাপত্তার জন্য ফজর ঠিক রাখা হয়েছে।",
         bufferStart:"শুরু",
         bufferEnd:"শেষ",
+        countdownLeft:"{name} বাকি",
+        countdownIn:"{name} আসতে বাকি",
+        countdownProhibited:"নিষিদ্ধ সময়",
+        countdownProhibitedAsr:"নিষিদ্ধ · আসর",
         displaySection:"ডিসপ্লে",
         darkMode:"ডার্ক মোড",
         timeFormat:"সময়ের ফরম্যাট",
@@ -3322,28 +3274,28 @@
   // Older builds could persist city names with stray leading spaces (OTHER_RAW indentation).
   if (typeof state.cityName === "string") state.cityName = state.cityName.trim();
   if (typeof state.cityNameBn === "string") state.cityNameBn = state.cityNameBn.trim();
-  // Merge safety: a returning user's saved state may predate these fields,
-  // or predate individual keys within the nested objects (e.g. a future
-  // prayer key added later) — shallow Object.assign above only guards the
-  // top level, so backfill the nested objects explicitly too.
-  state.prayerOffsets = Object.assign({ fajr:{start:0,end:0}, dhuhr:{start:0,end:0}, asr:{start:0,end:0}, maghrib:{start:0,end:0}, isha:{start:0,end:0} }, state.prayerOffsets || {});
-  // Buffer time now supports independent start/end minutes, any sign,
-  // clamped to [-10,10] each. A returning user's saved value may still be
-  // the old flat number (start-only, 0-3 range) from before this
-  // redesign — migrate that into {start,end:0}; anything already shaped
-  // as {start,end} just gets re-clamped.
-  const BUFFER_MIN = -10, BUFFER_MAX = 10;
-  ["fajr","dhuhr","asr","maghrib","isha"].forEach(k=>{
-    const v = state.prayerOffsets[k];
-    if(typeof v === "number" || v === null || v === undefined){
-      state.prayerOffsets[k] = { start: Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, Math.round(v || 0))), end: 0 };
-    } else {
-      state.prayerOffsets[k] = {
-        start: Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, Math.round(v.start || 0))),
-        end:   Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, Math.round(v.end || 0)))
-      };
-    }
-  });
+  // Buffer time is intentionally start-only (+0 to +3 min) for Dhuhr, Asr,
+  // Maghrib, and Isha. Fajr is always 0 (shifting Fajr later risks eating
+  // Sehri past Subh-e-Sadiq), negative start offsets are disallowed (praying
+  // before waqt starts invalidates prayer), and end offsets are always 0.
+  // Any legacy saved offsets from older builds are sanitized and persisted.
+  const BUFFER_MIN = 0, BUFFER_MAX = 3;
+  const BUFFER_PRAYERS = ["dhuhr","asr","maghrib","isha"];
+  function sanitizePrayerOffsets(raw){
+    const out = { fajr:{start:0,end:0}, dhuhr:{start:0,end:0}, asr:{start:0,end:0}, maghrib:{start:0,end:0}, isha:{start:0,end:0} };
+    if(!raw || typeof raw !== "object") return out;
+    BUFFER_PRAYERS.forEach(k=>{
+      const v = raw[k];
+      const s = (typeof v === "number") ? v : (v && typeof v === "object" ? v.start : 0);
+      out[k] = { start: Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, Math.round(Number(s) || 0))), end: 0 };
+    });
+    return out;
+  }
+  const _prevOffsetsJson = JSON.stringify(state.prayerOffsets);
+  state.prayerOffsets = sanitizePrayerOffsets(state.prayerOffsets);
+  if(JSON.stringify(state.prayerOffsets) !== _prevOffsetsJson){
+    Store.save(state);
+  }
   // A returning user may have "makkah" saved from before the 90/120-minute
   // split below — without this, PRAYER_METHODS[state.calcMethod] would miss
   // and silently fall back to Karachi, changing their Fajr/Isha times with
@@ -3388,12 +3340,15 @@
     }
   });
 
-  // Re-checks the Auto Location Update permission hint when the app
-  // comes back to the foreground (e.g. the user granted "All the time"
-  // location from Android's own Settings app and switched back here).
+  // Re-checks the Auto Location Update permission hint and refreshes the
+  // home screen immediately when the app returns to the foreground so the
+  // live countdown and active prayer card are never stale.
   document.addEventListener("visibilitychange", ()=>{
-    if(!document.hidden && document.getElementById("screen-settings").classList.contains("active")){
-      renderAutoRefreshSettings();
+    if(!document.hidden){
+      if(state.lat !== null) renderHome();
+      if(document.getElementById("screen-settings").classList.contains("active")){
+        renderAutoRefreshSettings();
+      }
     }
   });
 
@@ -3521,32 +3476,25 @@
     return out;
   }
 
-  // Applies the user's per-prayer buffer time (Settings > Add Buffer Time,
-  // Times) to a day's computed obligatory-prayer fields, returning a NEW
-  // object — does NOT mutate `day` in place, so callers can keep the raw
-  // (unbuffered) day around too. Only the 5 obligatory times are nudged —
-  // sunrise is left untouched since it's not user-adjustable, matching the
-  // settings UI.
+  // Applies the user's per-prayer start buffer (Settings > Add Buffer Time,
+  // 0 to +3 min for Dhuhr/Asr/Maghrib/Isha only; Fajr is never shifted) to a
+  // day's computed fields, returning a NEW object without mutating `day`.
   function applyPrayerOffsets(day){
     if(!day) return day;
     const out = Object.assign({}, day);
-    ["fajr","dhuhr","asr","maghrib","isha"].forEach(key=>{
-      const mins = (state.prayerOffsets[key] && state.prayerOffsets[key].start) || 0;
-      if(mins && out[key] !== null && out[key] !== undefined){
+    BUFFER_PRAYERS.forEach(key=>{
+      const rawMins = (state.prayerOffsets[key] && state.prayerOffsets[key].start) || 0;
+      const mins = Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, Math.round(Number(rawMins) || 0)));
+      if(mins > 0 && out[key] !== null && out[key] !== undefined){
         out[key] = out[key] + mins/60;
       }
     });
     return out;
   }
 
-  // The user's own per-prayer END buffer (Settings > Add Buffer Time),
-  // in hours. Independent of applyPrayerOffsets()'s start-side nudge —
-  // this shifts where a prayer's window is treated as OVER, e.g. ending
-  // Fajr a minute before sunrise, or extending Maghrib (iftar) a couple
-  // minutes past its raw astronomical start so it's never broken too early.
-  function prayerEndBuffer(key){
-    return ((state.prayerOffsets[key] && state.prayerOffsets[key].end) || 0)/60;
-  }
+  // End buffers are intentionally disabled (0) so astronomical end boundaries
+  // are never altered. Kept as a helper for structural parity with Kotlin.
+  function prayerEndBuffer(){ return 0; }
 
   function applyTheme(){
     document.documentElement.setAttribute("data-theme", state.darkMode ? "dark" : "light");
@@ -3598,39 +3546,145 @@
     document.getElementById("btn-refresh").classList.toggle("hidden", state.locationMode !== "gps");
   }
 
+  function resolveEffectiveTz(refDate){
+    const deviceTz = -(refDate.getTimezoneOffset())/60;
+    if(state.tz){
+      return TZ.offsetFor(state.tz, state.lon, refDate);
+    } else if(state.locationMode === "manual"){
+      return TZ.offsetFor(null, state.lon, refDate);
+    } else {
+      let tz = deviceTz;
+      const nearestForTz = CityDB.nearest(state.lat, state.lon);
+      if(nearestForTz && nearestForTz.distanceKm <= 300){
+        const locTz = TZ.offsetFor(nearestForTz.city.tz, state.lon, refDate);
+        if(Math.abs(locTz - deviceTz) > 0.4) tz = locTz;
+      }
+      return tz;
+    }
+  }
+
+  function fmtCountdown(hours){
+    if(hours === null || hours === undefined || !isFinite(hours)) return "--:--:--";
+    const totalSec = Math.max(0, Math.ceil(hours * 3600 - 1e-6));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return String(h).padStart(2,"0") + ":" + String(m).padStart(2,"0") + ":" + String(s).padStart(2,"0");
+  }
+
+  let _countdownCtx = null;
+
+  function computeCountdownState(ctx, nowHour){
+    if(!ctx) return null;
+    let nowU = nowHour;
+    if(ctx.firstValidStart !== null && nowU < ctx.firstValidStart) nowU += 24;
+
+    // 1. Prohibited windows (Sahih Muslim 831: Morning 15m, Noon 5m, Evening 15m)
+    for(let i = 0; i < ctx.prohibited.length; i++){
+      const p = ctx.prohibited[i];
+      if(p.start === null || p.end === null) continue;
+      if(nowU >= p.start && nowU < p.end){
+        const lbl = p.key === "prohibitedEvening"
+          ? I18N.t("countdownProhibitedAsr")
+          : I18N.t("countdownProhibited");
+        return {
+          phase: "prohibited:" + p.key,
+          prohibitedKey: p.key,
+          isProhibited: true,
+          label: lbl,
+          remainingHours: p.end - nowU
+        };
+      }
+    }
+
+    // 2. Active obligatory waqt
+    for(let i = 0; i < ctx.unrolled.length; i++){
+      const u = ctx.unrolled[i];
+      if(u.start === null || u.end === null) continue;
+      if(nowU >= u.start && nowU < u.end){
+        const name = (u.key === "dhuhr" && ctx.isFriday) ? I18N.t("jumuah") : I18N.t(u.key);
+        return {
+          phase: "waqt:" + u.key,
+          prohibitedKey: null,
+          isProhibited: false,
+          label: I18N.t("countdownLeft").replace("{name}", name),
+          remainingHours: u.end - nowU
+        };
+      }
+    }
+
+    // 3. Gap (Duha/forenoon between Morning & Noon prohibited, or 1-3m start-buffer gap)
+    let nextEntry = null;
+    for(let i = 0; i < ctx.unrolled.length; i++){
+      const u = ctx.unrolled[i];
+      if(u.start !== null && u.start > nowU){
+        nextEntry = u;
+        break;
+      }
+    }
+    if(nextEntry){
+      const name = (nextEntry.key === "dhuhr" && ctx.isFriday) ? I18N.t("jumuah") : I18N.t(nextEntry.key);
+      return {
+        phase: "next:" + nextEntry.key,
+        prohibitedKey: null,
+        isProhibited: false,
+        label: I18N.t("countdownIn").replace("{name}", name),
+        remainingHours: nextEntry.start - nowU
+      };
+    }
+
+    // Fallback (e.g. extreme high-latitude missing Isha): count down to tomorrow's Fajr
+    if(ctx.tomorrowFajrU !== null && ctx.tomorrowFajrU > nowU){
+      return {
+        phase: "next:fajr",
+        prohibitedKey: null,
+        isProhibited: false,
+        label: I18N.t("countdownIn").replace("{name}", I18N.t("fajr")),
+        remainingHours: ctx.tomorrowFajrU - nowU
+      };
+    }
+    return null;
+  }
+
+  function paintCountdown(cd){
+    const wrap = document.getElementById("sun-countdown");
+    const lblEl = document.getElementById("sun-countdown-lbl");
+    const valEl = document.getElementById("sun-countdown-val");
+    if(!wrap || !lblEl || !valEl) return;
+    if(!cd){
+      wrap.classList.remove("is-prohibited");
+      lblEl.textContent = "—";
+      valEl.textContent = "--:--:--";
+      return;
+    }
+    wrap.classList.toggle("is-prohibited", !!cd.isProhibited);
+    lblEl.textContent = cd.label;
+    valEl.textContent = fmtCountdown(cd.remainingHours);
+  }
+
+  function tickLiveCountdown(){
+    if(state.lat === null || !_countdownCtx || document.visibilityState === "hidden") return;
+    const localNow = localDateAt(new Date(), _countdownCtx.effectiveTz);
+    const dateKey = localNow.getFullYear() + "-" + (localNow.getMonth()+1) + "-" + localNow.getDate();
+    if(dateKey !== _countdownCtx.dateKey){
+      renderHome();
+      return;
+    }
+    const nowHour = localNow.getHours() + localNow.getMinutes()/60 + localNow.getSeconds()/3600;
+    const cd = computeCountdownState(_countdownCtx, nowHour);
+    const phase = cd ? cd.phase : null;
+    if(phase !== _countdownCtx.lastPhase){
+      renderHome();
+      return;
+    }
+    paintCountdown(cd);
+  }
+
   function renderHome(){
     if (state.lat===null) return;
     const now = new Date();
-    const deviceTz = -(new Date().getTimezoneOffset())/60;
-    // Browser/device timezone is authoritative for GPS mode (phones
-    // auto-update their timezone from network/location, so this is a safe
-    // assumption there) — UNLESS "Automatic date & time" is turned off,
-    // in which case the phone can keep showing home-country time while GPS
-    // reports a different country's coordinates (e.g. traveling abroad).
-    // Cross-check against the nearest known city's real timezone (already
-    // computed for the location label below); only override deviceTz when
-    // they disagree by more than ~25 minutes, since that's too large a gap
-    // to be normal DST/half-hour-zone noise and means the phone's own
-    // timezone setting is very likely stale for these coordinates.
-    let effectiveTz;
-    if(state.tz){
-      effectiveTz = TZ.offsetFor(state.tz, state.lon, now);
-    } else if(state.locationMode === "manual"){
-      // No city on record — e.g. the "advanced coordinates" entry — so a
-      // longitude-based estimate for THOSE coordinates is used instead of
-      // the phone's own timezone, which was a real bug: entering
-      // coordinates for a place in a different zone than the phone (e.g.
-      // a Dhaka phone entering Mecca's coordinates) silently computed
-      // prayer times using the wrong UTC offset.
-      effectiveTz = TZ.offsetFor(null, state.lon, now);
-    } else {
-      effectiveTz = deviceTz;
-      const nearestForTz = CityDB.nearest(state.lat, state.lon);
-      if(nearestForTz && nearestForTz.distanceKm <= 300){
-        const locTz = TZ.offsetFor(nearestForTz.city.tz, state.lon, now);
-        if(Math.abs(locTz - deviceTz) > 0.4) effectiveTz = locTz;
-      }
-    }
+    const effectiveTz = resolveEffectiveTz(now);
+    const tomorrowTz = resolveEffectiveTz(new Date(now.getTime() + 86400000));
     const method = PRAYER_METHODS[state.calcMethod] || PRAYER_METHODS.karachi;
     // Wall clock AT THE TARGET LOCATION (effectiveTz), not the device's own
     // — see localDateAt()'s doc comment for why this matters. Everything
@@ -3640,8 +3694,7 @@
     const todayRaw = Astro.computeDay(localNow.getFullYear(), localNow.getMonth()+1, localNow.getDate(), state.lat, state.lon, effectiveTz, state.madhhab, method);
     const today = applyPrayerOffsets(applyStartSafetyBuffer(todayRaw));
     const tomorrow = new Date(localNow); tomorrow.setDate(localNow.getDate()+1);
-    const tomorrowRaw = Astro.computeDay(tomorrow.getFullYear(), tomorrow.getMonth()+1, tomorrow.getDate(), state.lat, state.lon, effectiveTz, state.madhhab, method);
-    const tmr = applyPrayerOffsets(applyStartSafetyBuffer(tomorrowRaw));
+    const tomorrowRaw = Astro.computeDay(tomorrow.getFullYear(), tomorrow.getMonth()+1, tomorrow.getDate(), state.lat, state.lon, tomorrowTz, state.madhhab, method);
     syncPrayerDataToNative();
 
     document.getElementById("home-city").textContent = locationLabel();
@@ -3651,8 +3704,9 @@
     document.getElementById("home-coords").textContent = coordLabel();
     updateRefreshVisibility();
     document.getElementById("home-date").textContent = formatDate(localNow);
-    document.getElementById("sun-sunrise").textContent = fmtTime(today.sunrise);
-    document.getElementById("sun-sunset").textContent = fmtTime(today.maghrib);
+    // Sunrise & Sunset always reflect exact astronomical times (never shifted by prayer start buffers).
+    document.getElementById("sun-sunrise").textContent = fmtTime(todayRaw.sunrise);
+    document.getElementById("sun-sunset").textContent = fmtTime(todayRaw.maghrib);
 
     const nowHour = localNow.getHours() + localNow.getMinutes()/60 + localNow.getSeconds()/3600;
 
@@ -3724,7 +3778,42 @@
     }
 
     applyPeriodPalette(activeKey);
-    updateSunWidget(today, nowHour);
+    updateSunWidget(todayRaw, nowHour);
+
+    // Build unrolled prohibited windows on the same continuous timeline as `unrolled`
+    // so live countdown & active prohibited-card highlighting stay 100% in sync.
+    const prohibitedUnrolled = [];
+    if(todayRaw.sunrise !== null && todayRaw.dhuhr !== null && todayRaw.maghrib !== null){
+      let pMStart = Astro.fixHour(todayRaw.sunrise);
+      if(firstValidStart !== null && pMStart < firstValidStart) pMStart += 24;
+      let pNStart = Astro.fixHour(todayRaw.dhuhr) - 5/60;
+      if(pNStart < pMStart) pNStart += 24;
+      let pEStart = Astro.fixHour(todayRaw.maghrib) - 15/60;
+      if(pEStart < pNStart) pEStart += 24;
+      prohibitedUnrolled.push(
+        { key:"prohibitedMorning", start: pMStart, end: pMStart + 15/60 },
+        { key:"prohibitedNoon",    start: pNStart, end: pNStart + 5/60 + START_SAFETY_BUFFER },
+        { key:"prohibitedEvening", start: pEStart, end: pEStart + 15/60 }
+      );
+    }
+    const isFriday = localNow.getDay() === 5;
+    let tomorrowFajrU = null;
+    if(tomorrowRaw.fajr !== null && tomorrowRaw.fajr !== undefined){
+      tomorrowFajrU = Astro.fixHour(tomorrowRaw.fajr) + 24;
+    }
+    _countdownCtx = {
+      effectiveTz,
+      dateKey: localNow.getFullYear() + "-" + (localNow.getMonth()+1) + "-" + localNow.getDate(),
+      firstValidStart,
+      unrolled,
+      prohibited: prohibitedUnrolled,
+      isFriday,
+      tomorrowFajrU,
+      lastPhase: null
+    };
+    const initialCd = computeCountdownState(_countdownCtx, nowHour);
+    _countdownCtx.lastPhase = initialCd ? initialCd.phase : null;
+    paintCountdown(initialCd);
 
     // Now that activeKey is locked in against the exact astronomical
     // boundary, shave the cosmetic gap off what actually gets printed.
@@ -3737,7 +3826,6 @@
       const isActive = o.key===activeKey;
       // Friday's Dhuhr slot is prayed as the Jumu'ah congregational prayer,
       // so the card should read "Jumu'ah" instead of "Dhuhr" on Fridays.
-      const isFriday = localNow.getDay()===5;
       const cardLabel = (o.key==="dhuhr" && isFriday) ? I18N.t("jumuah") : I18N.t(o.key);
       div.className = "card" + (isActive ? " active" : "");
       div.innerHTML =
@@ -3749,8 +3837,8 @@
       cardsEl.appendChild(div);
     });
 
-    renderProhibited(todayRaw);
-    renderNafal(today, tmr);
+    renderProhibited(todayRaw, initialCd ? initialCd.prohibitedKey : null);
+    renderNafal(todayRaw, today, tomorrowRaw);
   }
 
   /* ---------- Prohibited Times for Prayer ----------
@@ -3760,13 +3848,12 @@
      derived from `todayRaw` (the unbuffered Astro output), never from
      the user's own buffer time offsets — these are safety
      boundaries, not something a user preference should be able to shift.
-     - Morning: sunrise until ~15 min later (classical "a spear's length",
-       roughly a quarter of an hour).
-     - Noon: ~5 min before true zawal (todayRaw.dhuhr is pure zawal — no
-       buffer baked in) until Dhuhr actually starts, i.e. zawal + the same
-       1-minute START_SAFETY_BUFFER the real Dhuhr card start gets.
-     - Evening: ~15 min before Maghrib (sunset) until Maghrib. */
-  function renderProhibited(todayRaw){
+     - Morning: sunrise until 15 min later (classical "a spear's length",
+       quarter of an hour).
+     - Noon: 5 min before true zawal (todayRaw.dhuhr is pure zawal) until
+       Dhuhr begins.
+     - Evening: 15 min before Maghrib (sunset) until Maghrib. */
+  function renderProhibited(todayRaw, activeProhibitedKey){
     const cardsEl = document.getElementById("prohibited-cards");
     if(!cardsEl) return;
     if(!todayRaw || todayRaw.sunrise===null || todayRaw.dhuhr===null || todayRaw.maghrib===null){
@@ -3781,7 +3868,7 @@
     cardsEl.innerHTML = "";
     items.forEach(o=>{
       const div = document.createElement("div");
-      div.className = "prohibited-card";
+      div.className = "prohibited-card" + (o.key === activeProhibitedKey ? " active" : "");
       div.innerHTML =
         '<div class="prohibited-card-label">'+I18N.t(o.key)+'</div>'+
         '<div class="prohibited-card-time">'+fmtTime(o.start)+' - '+fmtTime(o.end)+'</div>';
@@ -3790,30 +3877,32 @@
   }
 
   /* ---------- Other Nafl (optional) Prayers ----------
-     Approximate, commonly-used windows derived from the 5 obligatory
-     times already computed above. These are mustahab guidelines, not
-     precise fiqh boundaries, so the hint text under the section makes
-     clear they're approximate. */
-  function renderNafal(today, tomorrow){
+     Approximate, commonly-used windows derived from today's astronomical
+     boundaries (unbuffered `todayRaw` for Sunrise, Zawal/Duha end, Isha end,
+     and tomorrow's Fajr end) so optional start buffers never shrink safety
+     margins before Zawal or Fajr. */
+  function renderNafal(todayRaw, today, tomorrowRaw){
     const cardsEl = document.getElementById("nafal-cards");
     if(!cardsEl) return;
-    if(today.sunrise===null || today.dhuhr===null || today.maghrib===null || today.isha===null){
+    if(!todayRaw || todayRaw.sunrise===null || todayRaw.dhuhr===null || todayRaw.maghrib===null || todayRaw.isha===null){
       cardsEl.innerHTML = "";
       return;
     }
-    const sunrise = today.sunrise, dhuhr = today.dhuhr, maghrib = today.maghrib, isha = today.isha;
+    const sunrise = todayRaw.sunrise, dhuhrRaw = todayRaw.dhuhr,
+          maghribStart = today.maghrib !== null ? today.maghrib : todayRaw.maghrib,
+          ishaRaw = todayRaw.isha,
+          ishaStart = today.isha !== null ? today.isha : todayRaw.isha;
 
     // Ishraq: shortly after sunrise (once the sun has fully risen, ~20 min).
-    // Duha/Chasht continues that same forenoon window up to just before
-    // Dhuhr (i.e. before zawal/true noon).
+    // Duha/Chasht continues that same forenoon window up to 10 min before true zawal.
     const ishraqStart = sunrise + 20/60;
     const ishraqEnd = sunrise + 45/60;
     const duhaStart = ishraqEnd;
-    const duhaEnd = dhuhr - 10/60;
+    const duhaEnd = dhuhrRaw - 10/60;
 
-    // Awwabin: right after Maghrib, up until Isha begins.
-    const awwabinStart = maghrib;
-    const awwabinEnd = isha;
+    // Awwabin: right after Maghrib begins, up until raw Isha boundary.
+    const awwabinStart = maghribStart;
+    const awwabinEnd = ishaRaw;
 
     const items = [
       { key:"ishraq",  icon: iconSunHigh(), start: ishraqStart, end: ishraqEnd },
@@ -3821,12 +3910,12 @@
       { key:"awwabin", icon: iconSunset(),  start: awwabinStart, end: awwabinEnd }
     ];
 
-    // Tahajjud: last third of the night, from Isha tonight to Fajr tomorrow.
-    if(tomorrow && tomorrow.fajr !== null){
-      let nightEnd = tomorrow.fajr;
-      if(nightEnd < isha) nightEnd += 24;
-      const nightLength = nightEnd - isha;
-      const tahajjudStart = isha + (2/3)*nightLength;
+    // Tahajjud: last third of the night, from Isha tonight to exact Fajr tomorrow.
+    if(tomorrowRaw && tomorrowRaw.fajr !== null){
+      let nightEnd = tomorrowRaw.fajr;
+      if(nightEnd < ishaStart) nightEnd += 24;
+      const nightLength = nightEnd - ishaStart;
+      const tahajjudStart = ishaStart + (2/3)*nightLength;
       items.push({ key:"tahajjud", icon: iconMoonStar(), start: tahajjudStart, end: nightEnd });
     }
 
@@ -3975,12 +4064,18 @@
     document.querySelectorAll("#time-format-segmented button").forEach(btn=>{
       btn.classList.toggle("active", btn.getAttribute("data-format")===state.timeFormat);
     });
-    ["fajr","dhuhr","asr","maghrib","isha"].forEach(key=>{
+    BUFFER_PRAYERS.forEach(key=>{
       const o = state.prayerOffsets[key] || {start:0,end:0};
+      const val = Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, Math.round(Number(o.start) || 0)));
       const startEl = document.querySelector('[data-offset-display="'+key+'-start"]');
-      const endEl = document.querySelector('[data-offset-display="'+key+'-end"]');
-      if(startEl) startEl.textContent = (o.start>0?"+":"") + o.start;
-      if(endEl) endEl.textContent = (o.end>0?"+":"") + o.end;
+      if(startEl) startEl.textContent = (val>0?"+":"") + val + I18N.t("minutesShort");
+      const group = document.querySelector('[data-offset-group="'+key+'"][data-offset-field="start"]');
+      if(group){
+        const decBtn = group.querySelector('[data-step="-1"]');
+        const incBtn = group.querySelector('[data-step="1"]');
+        if(decBtn) decBtn.disabled = (val <= BUFFER_MIN);
+        if(incBtn) incBtn.disabled = (val >= BUFFER_MAX);
+      }
     });
     renderAutoRefreshSettings();
   }
@@ -4739,10 +4834,12 @@
         const group = btn.closest("[data-offset-group]");
         if(!group) return;
         const key = group.getAttribute("data-offset-group");
-        const field = group.getAttribute("data-offset-field");
+        if(BUFFER_PRAYERS.indexOf(key) === -1) return;
         const step = Number(btn.getAttribute("data-step"));
-        const cur = (state.prayerOffsets[key] && state.prayerOffsets[key][field]) || 0;
-        state.prayerOffsets[key][field] = Math.min(10, Math.max(-10, cur + step));
+        const cur = (state.prayerOffsets[key] && state.prayerOffsets[key].start) || 0;
+        const next = Math.min(BUFFER_MAX, Math.max(BUFFER_MIN, Math.round(cur + step)));
+        if(next === cur) return;
+        state.prayerOffsets[key] = { start: next, end: 0 };
         persist();
         renderSettings();
         renderHome();
@@ -4808,8 +4905,13 @@
       document.getElementById("btn-nafal-toggle").classList.add("open");
     }
 
-    // Keep the running-prayer card, sun arc and header colour live without
-    // requiring a manual refresh tap — cheap to recompute, so just re-render.
+    // Lightweight 1-second tick updates only the live countdown readout and
+    // triggers a full renderHome() the exact second a waqt, prohibited window,
+    // or calendar date transitions.
+    setInterval(tickLiveCountdown, 1000);
+
+    // Periodic 30s refresh keeps the sun-arc dot moving smoothly and retries
+    // native widget sync if anything drifted.
     setInterval(function(){
       if(state.lat !== null && document.visibilityState !== "hidden"){
         renderHome();
