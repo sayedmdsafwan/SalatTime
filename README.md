@@ -4,25 +4,26 @@
 
 **Prayer times and the Qibla direction, worked out on your phone — no signal needed.**
 
-<img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white">
+<img alt="Platform" src="https://img.shields.io/badge/platform-Android%20%26%20iOS%20(PWA)-3DDC84?style=flat-square&logo=android&logoColor=white">
 <img alt="min SDK" src="https://img.shields.io/badge/min%20SDK-21%20(Android%205.0)-1D6B54?style=flat-square">
+<img alt="target SDK" src="https://img.shields.io/badge/target%20SDK-37%20(Android%2017)-1D6B54?style=flat-square">
 <img alt="License" src="https://img.shields.io/badge/license-MIT-1D6B54?style=flat-square">
 <img alt="Offline" src="https://img.shields.io/badge/works-100%25%20offline-8C8371?style=flat-square">
 <img alt="Latest release" src="https://img.shields.io/github/v/release/sayedmdsafwan/SalatTime?style=flat-square&color=1D6B54">
 
 <br><br>
 
-<a href="https://github.com/sayedmdsafwan/SalatTime/releases/latest/download/SalatTime-release.apk">
-  <img alt="Download the latest APK" src="https://img.shields.io/badge/%E2%AC%87%20Download%20APK-1D6B54?style=for-the-badge&logo=android&logoColor=white" height="42">
+<a href="https://sayedmdsafwan.github.io/SalatTime/">
+  <img alt="Open Web App (iPhone & Android)" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20Web%20App%20(iPhone%20%26%20Android)-0F172A?style=for-the-badge" height="42">
 </a>
 &nbsp;&nbsp;
-<a href="https://sayedmdsafwan.github.io/SalatTime/">
-  <img alt="Open Web App (PWA)" src="https://img.shields.io/badge/%F0%9F%8C%90%20Open%20Web%20App%20(PWA)-0F172A?style=for-the-badge&logo=googlechrome&logoColor=white" height="42">
+<a href="https://github.com/sayedmdsafwan/SalatTime/releases/latest/download/SalatTime-release.apk">
+  <img alt="Download the latest APK" src="https://img.shields.io/badge/%E2%AC%87%20Download%20APK-1D6B54?style=for-the-badge&logo=android&logoColor=white" height="42">
 </a>
 
 <br>
 
-<a href="https://sayedmdsafwan.github.io/SalatTime/"><strong>🌐 Open Web App (PWA)</strong></a> · [All releases](https://github.com/sayedmdsafwan/SalatTime/releases) · [Report a bug](https://github.com/sayedmdsafwan/SalatTime/issues)
+[🏠 Safwan Apps Homepage](https://sayedmdsafwan.github.io/) · [🌐 Direct App Page (PWA)](https://sayedmdsafwan.github.io/SalatTime/) · [All releases](https://github.com/sayedmdsafwan/SalatTime/releases) · [Report a bug](https://github.com/sayedmdsafwan/SalatTime/issues)
 
 </div>
 
@@ -57,7 +58,14 @@ a magnetometer, it falls back to a static bearing you can read off and follow on
 
 ## 📲 Install
 
-### Option 1: Android APK (Signed Release)
+Browse all apps on the **[Safwan Apps Homepage](https://sayedmdsafwan.github.io/)**, or open Salat Time directly below:
+
+### Option 1: Installable Web App — iPhone & Android (Zero Warnings)
+- **Direct link:** [https://sayedmdsafwan.github.io/SalatTime/](https://sayedmdsafwan.github.io/SalatTime/)
+- **Android (Chrome):** Open the link and tap **Install App** at the bottom for a 1-tap offline install.
+- **iPhone / iPad (Safari):** Open the link, tap **Share → Add to Home Screen** — runs full-screen and offline with live Safari Qibla compass support.
+
+### Option 2: Native Android APK (Adds Home-Screen Widget & Native Compass)
 1. Open the [latest signed release APK](https://github.com/sayedmdsafwan/SalatTime/releases/latest/download/SalatTime-release.apk) on your Android phone.
 2. If Android asks, allow **Install unknown apps** for your browser or file manager.
 3. Tap **Install**, then open **Salat Time**.
@@ -65,14 +73,11 @@ a magnetometer, it falls back to a static bearing you can read off and follow on
 > This is a signed release build using the unified SafwanApps release certificate.
 > The app has no analytics and no network SDKs; the full source is in this repository.
 
-### Option 2: Installable Web App (PWA)
-Open [Salat Time Web App (PWA)](https://sayedmdsafwan.github.io/SalatTime/) directly in your mobile or desktop browser and tap **Install App** at the bottom to install it offline on your home screen.
-
 ## 🧭 Features in detail
 
 ### Prayer times
 - Five daily prayers with sunrise and sunset, plus the prohibited times and the optional nafl prayers.
-- **No hidden buffer.** A displayed time is exactly what the calculation gives — nothing is added for you. If you want a safety margin, set it yourself per prayer in **Settings → Add Buffer Time** (both start and end, in minutes, any sign; the default is 0).
+- **No hidden buffer.** A displayed time is exactly what the calculation gives — nothing is added for you. If you want a conservative safety margin, you can add a start-time delay (`+0` to `+3 min`) for Dhuhr, Asr, Maghrib, and Isha in **Settings → Add Buffer Time** (Fajr and end times stay strictly unaltered).
 - Two Asr schools: Hanafi (shadow factor 2) and Shafi'i/Maliki/Hanbali/Ahl al-Hadith (shadow factor 1).
 - Six calculation methods, switchable in Settings; the default is Karachi (18°/18°).
 
@@ -213,5 +218,5 @@ MIT — see [LICENSE](LICENSE). Use it, fork it, ship it.
 ---
 
 <div align="center">
-<sub>Made by <strong>Md. Safwan</strong> · Also on GitHub: <a href="https://github.com/sayedmdsafwan/Fuel-Metrics">Fuel Metrics</a> · <a href="https://github.com/sayedmdsafwan/SafwanExp">Safwan Exp</a></sub>
+<sub>Made by <strong>Md. Safwan</strong> · <a href="https://sayedmdsafwan.github.io/"><strong>Safwan Apps Hub</strong></a> · <a href="https://github.com/sayedmdsafwan/HifzQuran">Hafezi Quran</a> · <a href="https://github.com/sayedmdsafwan/QuranKPI">Quran KPI</a> · <a href="https://github.com/sayedmdsafwan/SafwanExp">Safwan Exp</a> · <a href="https://github.com/sayedmdsafwan/Fuel-Metrics">Fuel Metrics</a></sub>
 </div>

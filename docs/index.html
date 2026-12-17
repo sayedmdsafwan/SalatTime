@@ -88,7 +88,8 @@
       display:flex;
       flex-direction:column;
       position:relative;
-      padding-bottom:76px;
+      padding-top:env(safe-area-inset-top, 0px);
+      padding-bottom:calc(76px + env(safe-area-inset-bottom, 0px));
     }
     #app.no-nav{padding-bottom:0;}
 
@@ -525,11 +526,12 @@
 
   <!-- PWA Meta & Manifest -->
   <link rel="manifest" href="./manifest.webmanifest">
-  <meta name="theme-color" content="#0F172A">
+  <meta name="theme-color" content="#FAF7F0" id="themeColorMeta">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Salat Time">
-  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
 </head>
 <body>
 
@@ -3498,6 +3500,8 @@
 
   function applyTheme(){
     document.documentElement.setAttribute("data-theme", state.darkMode ? "dark" : "light");
+    const tc = document.getElementById("themeColorMeta");
+    if(tc) tc.setAttribute("content", state.darkMode ? "#15140F" : "#FAF7F0");
   }
 
   function applyLanguage(){
@@ -4968,7 +4972,7 @@
     }
     #pwa-install-close:active { background: rgba(255,255,255,0.14) !important; }
   </style>
-  <div id="pwa-install-wrap" style="display:none;position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:2147483647;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;pointer-events:none;flex-direction:column;align-items:center;gap:6px;max-width:calc(100vw - 24px);">
+  <div id="pwa-install-wrap" style="display:none;position:fixed;left:50%;bottom:calc(76px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:2147483647;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;pointer-events:none;flex-direction:column;align-items:center;gap:6px;max-width:calc(100vw - 24px);">
     <div id="pwa-ios-tip" style="display:none;pointer-events:auto;background:rgba(17,24,39,0.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#F9FAFB;border:1px solid rgba(255,255,255,0.14);border-radius:12px;padding:7px 10px;font-size:11.5px;line-height:1.35;box-shadow:0 8px 24px rgba(0,0,0,0.32);align-items:center;gap:6px;white-space:nowrap;">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block;flex-shrink:0;" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
       <span id="pwa-tip-text">Tap <strong>Share</strong> &rarr; <strong>Add to Home Screen</strong></span>
