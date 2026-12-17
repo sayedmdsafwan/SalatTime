@@ -1,4 +1,16 @@
-const CACHE_NAME = 'salattime-pwa-v1.3.1';
+/**
+ * Salat Time — PWA Service Worker
+ *
+ * Caching strategy:
+ * - Pre-caches the single-file offline web app (including ~1,800 cities & solar math) on `install`.
+ * - Navigation requests: Network-First with offline fallback to cached `./index.html`.
+ * - Static assets: Cache-First with background cache fill on cache miss.
+ *
+ * Maintenance invariant:
+ * Always bump `CACHE_NAME` whenever any file in `docs/` changes so returning PWA
+ * users receive the updated bundle immediately.
+ */
+const CACHE_NAME = 'salattime-pwa-v1.3.2';
 const ASSETS = [
   './',
   './index.html',

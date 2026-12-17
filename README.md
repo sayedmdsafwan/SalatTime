@@ -211,6 +211,8 @@ methods, or bug fixes. UI, screen and settings changes are usually just
 Qibla compass also needs the matching Kotlin file (see the table above), and anything
 touching the prayer-time formulas needs both `Astro` implementations changed in step.
 
+> **For Developers & AI Agents:** See [`AGENTS.md`](./AGENTS.md) for the complete architecture map, locked-in buffer/countdown/prohibited-time rules, `assets/ ↔ docs/` PWA mirroring, dual-engine math verification, and unified `SafwanApps` release signing workflow.
+
 ## 📄 License
 
 MIT — see [LICENSE](LICENSE). Use it, fork it, ship it.
