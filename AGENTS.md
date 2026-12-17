@@ -24,7 +24,7 @@ Salat Time is an **offline-first** prayer times, live countdown, and Qibla compa
      - The home page sunrise–sunset section displays a live remaining countdown for the current waqt or active prohibited time (keeping the home screen compact).
      - Prohibited times follow accurate modern solar-altitude / scholar-verified durations (never arbitrarily inflated).
   3. **Native Qibla Overlay:**
-     - Uses `QiblaSensorController` + `QiblaCompassView` with a single `Choreographer` frame loop (no stacked `ValueAnimator` smoothing). On browsers / iOS Safari, falls back to DeviceOrientation / static bearing.
+     - Uses `QiblaSensorController` (~120 Hz zero-batching 3D ENU tilt-compensated fusion + declination) + `QiblaCompassView` (zero-allocation Canvas, auto-sleeping single `Choreographer` loop, ±3°/6° alignment glow + haptic lock). On browsers / iOS Safari, falls back to matching 3D tilt-compensated DeviceOrientation / static bearing.
   4. **PWA Install Pill Invariant:**
      - Shown **only on mobile** (Android Chrome 1-tap `beforeinstallprompt` / iOS Safari *Share → Add to Home Screen*), never on desktop, never in standalone/installed mode, dismissible per session via `×`.
 
@@ -39,7 +39,7 @@ Salat Time is an **offline-first** prayer times, live countdown, and Qibla compa
 | `docs/sw.js` | Offline Service Worker (Network-First navigate, Cache-First static) |
 | `app/src/main/java/com/safwan/prayertime/MainActivity.kt` | Edge-to-Edge WebView host, GPS permission bridge, Qibla overlay |
 | `app/src/main/java/com/safwan/prayertime/Astro.kt` | Native JVM solar position & prayer-time engine (line-for-line mirror of JS `Astro`) |
-| `app/src/main/java/com/safwan/prayertime/NativeBridge.kt` | `window.NativeBridge` recipe sync, Qibla visibility/rect, background GPS settings |
+| `app/src/main/java/com/safwan/prayertime/NativeBridge.kt` | `window.NativeBridge` recipe sync, Qibla visibility/rect, dark mode, predictive-back & background GPS |
 | `app/src/main/java/com/safwan/prayertime/AlarmScheduler.kt` | `sanitizeOffsets()`, daily + per-waqt exact `AlarmManager` scheduling |
 | `app/src/main/java/com/safwan/prayertime/WidgetUpdater.kt` | 5-row `RemoteViews` renderer with target-timezone Friday/active-waqt logic |
 | `app/src/main/java/com/safwan/prayertime/QiblaCompassView.kt` | Native hardware-smoothed Canvas compass dial & Kaaba needle |

@@ -66,6 +66,17 @@ for (const c of CASES) {
   }
 }
 
+// Polar NaN-guard regression: exact poles (+/-90°) must never leak NaN/Infinity.
+for (const [lat, m, d] of [[90,6,21],[90,12,21],[90,3,21],[-90,6,21],[-90,12,21],[-90,9,22]]) {
+  const got = computeDay(2026, m, d, lat, 0, 0, "hanafi", "karachi");
+  for (const key of ["fajr","sunrise","dhuhr","asr","maghrib","isha"]) {
+    if (typeof got[key] !== "number" || !Number.isFinite(got[key])) {
+      console.log(`FAIL polar(${lat},2026-${m}-${d}).${key}: got ${got[key]}`);
+      failures++;
+    }
+  }
+}
+
 if (failures === 0) {
   console.log(`PASS — all ${CASES.length} cases within ${TOLERANCE_HOURS*60}min tolerance.`);
   process.exit(0);

@@ -46,7 +46,7 @@ function sunAngleTime(jDate, lat, lng, tz, angle, ccw){
   const num = -dsin(angle) - dsin(lat)*dsin(decl);
   const den = dcos(lat)*dcos(decl);
   const cosH = num/den;
-  if (cosH > 1 || cosH < -1) return null;
+  if (!Number.isFinite(cosH) || cosH > 1 || cosH < -1) return null;
   const H = darccos(cosH)/15;
   return ccw ? noon - H : noon + H;
 }

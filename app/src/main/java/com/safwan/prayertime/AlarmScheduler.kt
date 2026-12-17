@@ -325,25 +325,34 @@ object AlarmScheduler {
         val recipe = readRecipe(context) ?: return
         val now = System.currentTimeMillis()
 
-        // Resolve the target location's current UTC offset using the real
-        // "now" instant (needed for correct DST lookup on a named zone),
-        // then build today's/tomorrow's calendars IN THAT OFFSET rather
-        // than the device's own default timezone. Without this, a manually
-        // selected city in a different timezone than the device would get
-        // the wrong calendar day near that location's midnight, AND
-        // hourFloatToMillis() below would convert each prayer's hour-of-day
-        // using the device's offset instead of the target's — silently
-        // ticking the widget at the wrong absolute moment whenever the two
-        // timezones differ (see TzResolver's own doc comment for why JS's
-        // renderHome() needs the equivalent fix on its side too).
+        // Resolve each calendar date's UTC offset at local noon (12:00) so
+        // DST spring-forward/fall-back transitions at 01:00-03:00 never shift
+        // an entire day's schedule or widget ticks by 1 hour. Construct each
+        // date's Calendar with its own resolved offset so hourFloatToMillis()
+        // converts yesterday/today/tomorrow times using that day's true zone.
         val tzNow = TzResolver.offsetHours(recipe, now)
-        val todayCal = calendarAtOffset(tzNow, now)
-        val tomorrowCal = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-        val yesterdayCal = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+        val nowTargetCal = calendarAtOffset(tzNow, now)
 
-        val tzToday = TzResolver.offsetHours(recipe, todayCal.timeInMillis)
-        val tzTomorrow = TzResolver.offsetHours(recipe, tomorrowCal.timeInMillis)
-        val tzYesterday = TzResolver.offsetHours(recipe, yesterdayCal.timeInMillis)
+        fun noonMillisForDay(dayDelta: Int): Long =
+            (nowTargetCal.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_YEAR, dayDelta)
+                set(Calendar.HOUR_OF_DAY, 12)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+
+        val todayNoonMs = noonMillisForDay(0)
+        val yesterdayNoonMs = noonMillisForDay(-1)
+        val tomorrowNoonMs = noonMillisForDay(1)
+
+        val tzToday = TzResolver.offsetHours(recipe, todayNoonMs)
+        val tzYesterday = TzResolver.offsetHours(recipe, yesterdayNoonMs)
+        val tzTomorrow = TzResolver.offsetHours(recipe, tomorrowNoonMs)
+
+        val todayCal = calendarAtOffset(tzToday, todayNoonMs)
+        val yesterdayCal = calendarAtOffset(tzYesterday, yesterdayNoonMs)
+        val tomorrowCal = calendarAtOffset(tzTomorrow, tomorrowNoonMs)
 
         val todayRaw = Astro.computeDay(
             todayCal.get(Calendar.YEAR), todayCal.get(Calendar.MONTH) + 1, todayCal.get(Calendar.DAY_OF_MONTH),
@@ -392,7 +401,7 @@ object AlarmScheduler {
         // what the app itself shows.
         // After midnight but before today's Fajr, the running Isha ends at TODAY's
         // Fajr — mirrors index.html's ishaEndFajr.
-        val nowHourTarget = todayCal.get(Calendar.HOUR_OF_DAY) + todayCal.get(Calendar.MINUTE) / 60.0
+        val nowHourTarget = nowTargetCal.get(Calendar.HOUR_OF_DAY) + nowTargetCal.get(Calendar.MINUTE) / 60.0
         val ishaEndFajr = if (todayRaw.fajr != null && nowHourTarget < todayRaw.fajr) todayRaw.fajr else tomorrowRaw.fajr
         val ends = mapOf(
             "fajr" to todayRaw.sunrise?.minus(DISPLAY_END_GAP)?.plus(endBufferOf(recipe, "fajr")),
@@ -423,7 +432,7 @@ object AlarmScheduler {
         // computeActiveKey doc) instead of reading the device's own default
         // timezone — the same device-vs-target distinction TzResolver/
         // calendarAtOffset already handle for scheduling above.
-        editor.putFloat("current_tz_offset", tzToday.toFloat())
+        editor.putFloat("current_tz_offset", tzNow.toFloat())
         editor.apply()
 
         // Widget tick: armed for every prayer's next start unconditionally,

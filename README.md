@@ -52,9 +52,12 @@ from standard solar-position formulas and kept current automatically. Where the 
 reaches the Fajr or Isha angle — high latitudes in summer — the app falls back to the
 one-seventh-of-the-night rule instead of showing nothing.
 
-**Qibla direction.** A live compass bearing to the Kaaba using the great-circle formula,
-with magnetic declination corrected so the needle points at true north. On a device without
-a magnetometer, it falls back to a static bearing you can read off and follow on any compass.
+**Qibla direction.** A native-grade ~120 Hz 3D tilt-compensated live compass bearing to
+the Kaaba using the great-circle formula, with magnetic declination corrected so the needle
+points at true north, subtle emerald glow + haptic lock when aligned within ±3°, and
+zero-allocation Canvas rendering. On browsers it runs a matching 3D tilt-compensated web
+compass, and on a device without a magnetometer it falls back to a static bearing you can
+read off and follow on any compass.
 
 ## 📲 Install
 
@@ -94,7 +97,8 @@ Browse all apps on the **[Safwan Apps Homepage](https://sayedmdsafwan.github.io/
 
 ### Interface
 - English and বাংলা, along with 12/24-hour time.
-- Light and dark themes.
+- Light and dark themes synced with native Android system navigation bar styling.
+- Predictive back gesture support on Android 13–17+.
 - Settings, location and language are remembered between launches.
 
 ## 📱 What's in this repository
@@ -124,8 +128,8 @@ Each file explains its own reasoning in a header comment; this table is only a m
 │   │   ├── TimeChangeReceiver.kt    ← reacts to timezone/date/clock changes so a stale schedule can't linger
 │   │   ├── BootReceiver.kt          ← re-arms everything after a reboot
 │   │   ├── LocationRefreshScheduler.kt / LocationRefreshReceiver.kt ← optional background GPS refresh
-│   │   ├── QiblaSensorController.kt ← SensorManager compass (rotation-vector fusion + declination correction)
-│   │   └── QiblaCompassView.kt      ← the native compass dial and needle over the WebView's Qibla screen
+│   │   ├── QiblaSensorController.kt ← ~120 Hz SensorManager compass (3D ENU tilt-compensated fusion + declination)
+│   │   └── QiblaCompassView.kt      ← zero-alloc native compass dial, Kaaba needle & Qibla alignment glow/haptics
 │   ├── res/                         ← icon, theme, widget layout, widget-provider metadata
 │   └── AndroidManifest.xml          ← permissions (location incl. background), receivers/providers
 ├── docs/                            ← installable offline PWA hosted on GitHub Pages (index.html, manifest.webmanifest, sw.js)

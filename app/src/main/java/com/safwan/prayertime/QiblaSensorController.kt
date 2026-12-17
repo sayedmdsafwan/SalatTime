@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.Surface
+import kotlin.math.abs
+import kotlin.math.atan2
 
 /**
  * Native replacement for index.html's DeviceOrientationEvent-driven Qibla
@@ -92,7 +94,9 @@ class QiblaSensorController(
 
     private val rotationMatrix = FloatArray(9)
     private val remappedMatrix = FloatArray(9)
-    private val orientationResult = FloatArray(3)
+
+    private var cachedAxisX = SensorManager.AXIS_X
+    private var cachedAxisY = SensorManager.AXIS_Y
 
     private var calibrating = true
 
@@ -127,17 +131,31 @@ class QiblaSensorController(
         override fun onSensorChanged(event: SensorEvent) {
             when (event.sensor.type) {
                 Sensor.TYPE_ROTATION_VECTOR -> {
+                    updateAccuracy(event.accuracy)
                     SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
                     onRotationMatrixReady()
                 }
                 Sensor.TYPE_ACCELEROMETER -> {
-                    System.arraycopy(event.values, 0, fallbackAccel, 0, 3)
-                    haveAccel = true
+                    if (!haveAccel) {
+                        System.arraycopy(event.values, 0, fallbackAccel, 0, 3)
+                        haveAccel = true
+                    } else {
+                        for (i in 0..2) {
+                            fallbackAccel[i] += FALLBACK_LPF_ALPHA * (event.values[i] - fallbackAccel[i])
+                        }
+                    }
                     tryFallbackFusion()
                 }
                 Sensor.TYPE_MAGNETIC_FIELD -> {
-                    System.arraycopy(event.values, 0, fallbackMag, 0, 3)
-                    haveMag = true
+                    updateAccuracy(event.accuracy)
+                    if (!haveMag) {
+                        System.arraycopy(event.values, 0, fallbackMag, 0, 3)
+                        haveMag = true
+                    } else {
+                        for (i in 0..2) {
+                            fallbackMag[i] += FALLBACK_LPF_ALPHA * (event.values[i] - fallbackMag[i])
+                        }
+                    }
                     tryFallbackFusion()
                 }
             }
@@ -150,16 +168,28 @@ class QiblaSensorController(
             // already knows when the magnetometer feeding the fusion has
             // drifted.
             if (sensor.type != Sensor.TYPE_ROTATION_VECTOR && sensor.type != Sensor.TYPE_MAGNETIC_FIELD) return
-            // ACCURACY_LOW (1) is what Android reports when a figure-8 calibration is
-            // needed, so treat it (and UNRELIABLE) as "calibrating".
-            val nowCalibrating = accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
-            if (nowCalibrating != calibrating) {
-                calibrating = nowCalibrating
-                // Before the first reading, onRotationMatrixReady() reports the state
-                // itself — don't fire a calibration hint for a sensor that hasn't delivered yet.
-                if (gotFirstReading) listener.onCalibrationStateChanged(calibrating)
-            }
+            updateAccuracy(accuracy)
         }
+    }
+
+    private fun updateAccuracy(accuracy: Int) {
+        // ACCURACY_LOW (1) is what Android reports when a figure-8 calibration is
+        // needed, so treat it (and UNRELIABLE) as "calibrating".
+        val nowCalibrating = accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
+        if (nowCalibrating != calibrating) {
+            calibrating = nowCalibrating
+            // Before the first reading, onRotationMatrixReady() reports the state
+            // itself — don't fire a calibration hint for a sensor that hasn't delivered yet.
+            if (gotFirstReading) listener.onCalibrationStateChanged(calibrating)
+        }
+    }
+
+    private fun registerSensor(sm: SensorManager, sensor: Sensor): Boolean {
+        // >= 5000µs (~120Hz target) stays below Android's HIGH_SAMPLING_RATE_SENSORS
+        // threshold (zero extra permissions) while maxReportLatencyUs = 0 disables
+        // hardware FIFO batching for minimum compass latency.
+        val samplingPeriodUs = maxOf(sensor.minDelay, TARGET_SAMPLING_PERIOD_US)
+        return sm.registerListener(sensorEventListener, sensor, samplingPeriodUs, 0)
     }
 
     private fun tryFallbackFusion() {
@@ -183,15 +213,20 @@ class QiblaSensorController(
         haveMag = false
         val rv = rotationVectorSensor
         registered = if (rv != null) {
-            sm.registerListener(sensorEventListener, rv, SensorManager.SENSOR_DELAY_GAME)
+            registerSensor(sm, rv)
         } else {
-            val okAccel = accelerometerSensor?.let {
-                sm.registerListener(sensorEventListener, it, SensorManager.SENSOR_DELAY_GAME)
-            } ?: false
-            val okMag = magneticFieldSensor?.let {
-                sm.registerListener(sensorEventListener, it, SensorManager.SENSOR_DELAY_GAME)
-            } ?: false
-            okAccel && okMag
+            val okAccel = accelerometerSensor?.let { registerSensor(sm, it) } ?: false
+            val okMag = magneticFieldSensor?.let { registerSensor(sm, it) } ?: false
+            if (!okAccel || !okMag) {
+                sm.unregisterListener(sensorEventListener)
+                false
+            } else {
+                true
+            }
+        }
+        if (!registered) {
+            cancelUnavailableTimeout()
+            listener.onUnavailable()
         }
     }
 
@@ -202,18 +237,15 @@ class QiblaSensorController(
             return
         }
 
-        val (remapAxisX, remapAxisY) = remapAxesForDisplayRotation()
-        SensorManager.remapCoordinateSystem(rotationMatrix, remapAxisX, remapAxisY, remappedMatrix)
-        SensorManager.getOrientation(remappedMatrix, orientationResult)
-        var headingDeg = Math.toDegrees(orientationResult[0].toDouble()).toFloat()
+        SensorManager.remapCoordinateSystem(rotationMatrix, cachedAxisX, cachedAxisY, remappedMatrix)
+        var headingDeg = computeTiltCompensatedHeading(remappedMatrix)
         // Sensor fusion output is relative to MAGNETIC north; declination
         // (east-positive, matching GeomagneticField's convention) converts
         // it to TRUE north, which is what Astro.qiblaBearing was computed
         // against — without this the needle would be off by exactly the
         // local declination angle. See setLocation()/declinationDeg's doc.
         declinationDeg?.let { headingDeg += it }
-        if (headingDeg < 0) headingDeg += 360f
-        headingDeg %= 360f
+        headingDeg = ((headingDeg % 360f) + 360f) % 360f
 
         if (!gotFirstReading) {
             gotFirstReading = true
@@ -228,20 +260,27 @@ class QiblaSensorController(
         listener.onHeading(headingDeg)
     }
 
-    /** [SensorManager.remapCoordinateSystem] needs to know the display's
-     *  current rotation so the heading stays correct regardless of how the
-     *  phone is held — a portrait-only reading would drift 90°/180°/270°
-     *  off in landscape otherwise. Display.getRotation() is deprecated on
-     *  API 30+ in favor of Context#getDisplay(), but that replacement isn't
-     *  available below API 30 — both are supported here across the
-     *  minSdk 21 - targetSdk 34 range this app spans. */
-    private fun remapAxesForDisplayRotation(): Pair<Int, Int> {
-        val rotation = currentDisplayRotation()
-        return when (rotation) {
-            Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
-            Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
-            Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
-            else -> SensorManager.AXIS_X to SensorManager.AXIS_Y // ROTATION_0
+    /** Refreshes the cached display-rotation remap axes. Called once in [start]
+     *  and whenever [MainActivity.onConfigurationChanged] fires, avoiding
+     *  per-sensor-event `context.display` lookups and `Pair` allocations. */
+    fun refreshDisplayRotation() {
+        when (currentDisplayRotation()) {
+            Surface.ROTATION_90 -> {
+                cachedAxisX = SensorManager.AXIS_Y
+                cachedAxisY = SensorManager.AXIS_MINUS_X
+            }
+            Surface.ROTATION_180 -> {
+                cachedAxisX = SensorManager.AXIS_MINUS_X
+                cachedAxisY = SensorManager.AXIS_MINUS_Y
+            }
+            Surface.ROTATION_270 -> {
+                cachedAxisX = SensorManager.AXIS_MINUS_Y
+                cachedAxisY = SensorManager.AXIS_X
+            }
+            else -> {
+                cachedAxisX = SensorManager.AXIS_X
+                cachedAxisY = SensorManager.AXIS_Y
+            }
         }
     }
 
@@ -281,12 +320,13 @@ class QiblaSensorController(
         calibrating = true
         haveAccel = false
         haveMag = false
+        refreshDisplayRotation()
 
         val rotationVector = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         rotationVectorSensor = rotationVector
         var ok: Boolean
         if (rotationVector != null) {
-            ok = sm.registerListener(sensorEventListener, rotationVector, SensorManager.SENSOR_DELAY_GAME)
+            ok = registerSensor(sm, rotationVector)
         } else {
             // No rotation-vector hardware — fall back to raw
             // accelerometer + magnetometer fusion, same maths
@@ -299,9 +339,10 @@ class QiblaSensorController(
                 listener.onUnavailable()
                 return
             }
-            val okAccel = sm.registerListener(sensorEventListener, accel, SensorManager.SENSOR_DELAY_GAME)
-            val okMag = sm.registerListener(sensorEventListener, mag, SensorManager.SENSOR_DELAY_GAME)
+            val okAccel = registerSensor(sm, accel)
+            val okMag = registerSensor(sm, mag)
             ok = okAccel && okMag
+            if (!ok) sm.unregisterListener(sensorEventListener)
         }
 
         if (!ok) {
@@ -335,5 +376,28 @@ class QiblaSensorController(
 
     companion object {
         private const val UNAVAILABLE_TIMEOUT_MS = 2500L
+        private const val TARGET_SAMPLING_PERIOD_US = 8_333
+        private const val FALLBACK_LPF_ALPHA = 0.25f
+
+        /**
+         * Smooth 3D ENU tilt-compensated compass heading from a screen-remapped
+         * 3x3 rotation matrix [R] (row-major: row 0 = East, row 1 = North,
+         * row 2 = Up). Projects the device's +Y axis when held flat and smoothly
+         * blends into the back/front (±Z) axis as the phone tilts upright
+         * (`|R[7]|` in `[0.60, 0.85]`), avoiding gimbal-lock jitter near 90°
+         * tilt and 180° flips when pitching backward.
+         */
+        fun computeTiltCompensatedHeading(R: FloatArray): Float {
+            val eY = R[1]
+            val nY = R[4]
+            val signZ = if (R[7] >= 0f) -1f else 1f
+            val eZ = signZ * R[2]
+            val nZ = signZ * R[5]
+            val w = ((abs(R[7]) - 0.60f) / 0.25f).coerceIn(0f, 1f)
+            val east = eY * (1f - w) + eZ * w
+            val north = nY * (1f - w) + nZ * w
+            val headingDeg = Math.toDegrees(atan2(east.toDouble(), north.toDouble())).toFloat()
+            return ((headingDeg % 360f) + 360f) % 360f
+        }
     }
 }

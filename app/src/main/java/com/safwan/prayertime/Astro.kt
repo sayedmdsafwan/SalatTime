@@ -131,7 +131,7 @@ object Astro {
         val num = -dsin(angle) - dsin(lat) * dsin(decl)
         val den = dcos(lat) * dcos(decl)
         val cosH = num / den
-        if (cosH > 1 || cosH < -1) return null
+        if (!cosH.isFinite() || cosH > 1 || cosH < -1) return null
         val h = darccos(cosH) / 15
         return if (ccw) noon - h else noon + h
     }

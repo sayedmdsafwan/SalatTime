@@ -12,6 +12,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -131,11 +132,14 @@ object LocationRefreshScheduler {
         }
         val times = timesPerDay(context).coerceIn(1, 24)
         val p = prefs(context)
+        val now = System.currentTimeMillis()
+        val intervalMillis = (24L * 60L * 60L * 1000L) / times
         val nextFireAt = p.getLong(KEY_NEXT_FIRE_AT, -1L)
         val armedTimes = p.getInt(KEY_ARMED_TIMES_PER_DAY, -1)
-        val stillValid = nextFireAt > System.currentTimeMillis() && armedTimes == times
+        val stillValid = nextFireAt > now &&
+            nextFireAt <= now + intervalMillis + 60_000L &&
+            armedTimes == times
         if (stillValid) return
-        val intervalMillis = (24L * 60L * 60L * 1000L) / times
         armAlarm(context, intervalMillis, times)
     }
 
@@ -230,51 +234,91 @@ object LocationRefreshScheduler {
         var finished = false
         var gotLiveFix = false
         val activeListeners = mutableListOf<LocationListener>()
+        val activeSignals = mutableListOf<CancellationSignal>()
+        lateinit var timeoutRunnable: Runnable
 
         fun finishOnce() {
             if (finished) return
             finished = true
+            mainHandler.removeCallbacks(timeoutRunnable)
+            for (s in activeSignals) {
+                try { s.cancel() } catch (_: Exception) {}
+            }
+            activeSignals.clear()
             for (l in activeListeners) {
                 try { lm.removeUpdates(l) } catch (_: SecurityException) {}
             }
+            activeListeners.clear()
             if (!gotLiveFix) {
                 bestLastKnownLocation(lm)?.let { applyFixIfSignificant(context, p, it) }
             }
             onDone()
         }
 
-        for (provider in providers) {
-            val listener = object : LocationListener {
-                override fun onLocationChanged(location: Location) {
-                    if (finished) return
-                    gotLiveFix = true
-                    applyFixIfSignificant(context, p, location)
-                    finishOnce()
+        timeoutRunnable = Runnable { finishOnce() }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val mainExecutor = ContextCompat.getMainExecutor(context)
+            var pendingCount = 0
+            for (provider in providers) {
+                val signal = CancellationSignal()
+                try {
+                    lm.getCurrentLocation(provider, signal, mainExecutor) { location ->
+                        if (finished) return@getCurrentLocation
+                        if (location != null) {
+                            gotLiveFix = true
+                            applyFixIfSignificant(context, p, location)
+                            finishOnce()
+                        } else {
+                            pendingCount--
+                            if (pendingCount <= 0) finishOnce()
+                        }
+                    }
+                    activeSignals.add(signal)
+                    pendingCount++
+                } catch (_: SecurityException) {
+                    // This provider refused; the others (if any) may still work.
+                } catch (_: IllegalArgumentException) {
+                    // Provider unavailable on this device.
                 }
-                @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-                override fun onProviderEnabled(provider: String) {}
-                override fun onProviderDisabled(provider: String) {}
             }
-            activeListeners.add(listener)
-            try {
-                lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-            } catch (_: SecurityException) {
-                // This provider refused; the others (if any) may still work,
-                // so only bail out entirely once none are left registered.
+            if (activeSignals.isEmpty()) {
+                onDone()
+                return
             }
-        }
-        if (activeListeners.isEmpty()) {
-            onDone()
-            return
+        } else {
+            for (provider in providers) {
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        if (finished) return
+                        gotLiveFix = true
+                        applyFixIfSignificant(context, p, location)
+                        finishOnce()
+                    }
+                    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                }
+                try {
+                    lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                    activeListeners.add(listener)
+                } catch (_: SecurityException) {
+                    // This provider refused; the others (if any) may still work,
+                    // so only bail out entirely once none are left registered.
+                } catch (_: IllegalArgumentException) {
+                    // Provider unavailable on this device.
+                }
+            }
+            if (activeListeners.isEmpty()) {
+                onDone()
+                return
+            }
         }
 
-        // requestSingleUpdate has no built-in timeout — bound how long a
-        // tick waits for a fix before giving up. Generous on purpose: a
-        // cold GPS fix with no network assistance can genuinely take this
-        // long, and the next tick is already safely re-armed above
-        // regardless of how this one ends.
-        mainHandler.postDelayed({ finishOnce() }, FIX_TIMEOUT_MILLIS)
+        // Bound how long a tick waits for a fix before falling back to
+        // bestLastKnownLocation() so goAsync() never exceeds its budget.
+        mainHandler.postDelayed(timeoutRunnable, FIX_TIMEOUT_MILLIS)
     }
 
     /** Most recent non-null GPS/network last-known fix within [LAST_KNOWN_MAX_AGE_MILLIS]. */

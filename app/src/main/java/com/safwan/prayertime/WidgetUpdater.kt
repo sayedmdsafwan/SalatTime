@@ -3,7 +3,11 @@ package com.safwan.prayertime
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.widget.RemoteViews
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -118,12 +122,12 @@ object WidgetUpdater {
         val hFull = ((totalMinutes / 60) % 24 + 24) % 24
         val m = ((totalMinutes % 60) + 60) % 60
         return if (format24) {
-            String.format("%02d:%02d", hFull, m)
+            String.format(Locale.US, "%02d:%02d", hFull, m)
         } else {
             val period = if (hFull >= 12) "PM" else "AM"
             var hh = hFull % 12
             if (hh == 0) hh = 12
-            String.format("%d:%02d %s", hh, m, period)
+            String.format(Locale.US, "%d:%02d %s", hh, m, period)
         }
     }
 
@@ -141,14 +145,14 @@ object WidgetUpdater {
         val activeKey = computeActiveKey(p)
         val isFriday = isFridayAtTarget(p)
         for (key in AlarmScheduler.PRAYER_KEYS) {
-            val start = p.getFloat("time_${key}_start", -1f)
-            val end = p.getFloat("time_${key}_end", -1f)
+            val start = p.getFloat("time_${key}_start", Float.NaN)
+            val end = p.getFloat("time_${key}_end", Float.NaN)
             val nameId = ROW_NAME_ID[key] ?: continue
             val timeId = ROW_TIME_ID[key] ?: continue
             val timeBoldId = ROW_TIME_BOLD_ID[key] ?: continue
             val rowName = if (key == "dhuhr" && isFriday) (if (lang == "bn") "জুমু'আ" else "Jumu'ah") else names[key]
             views.setTextViewText(nameId, rowName)
-            val timeText = if (start < 0f || end < 0f) "--:-- - --:--"
+            val timeText = if (!start.isFinite() || !end.isFinite()) "--:-- - --:--"
                 else formatHour(start, format24) + " - " + formatHour(end, format24)
             // Only one of the plain/bold twin is ever visible — the other
             // still gets the same text set so it's ready to show instantly
@@ -210,29 +214,38 @@ object WidgetUpdater {
         animateRefreshIcon(context, manager, ids, onDone)
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val animToken = Any()
+    private var pendingDone: (() -> Unit)? = null
+
     /**
      * Gives tap feedback on the refresh button: spins the icon a full
      * turn over ~350ms so the user can see the widget is syncing, then
-     * settles back on the freshly-rendered data. RemoteViews can't run
-     * real animations, so this is faked with a handful of re-renders
-     * posted a few ms apart, each with the icon rotated a bit further
-     * via setFloat(..., "setRotation", angle) — a real View method
-     * RemoteViews can call by reflection.
-     * 11 frames over ~350ms ≈ 31fps, above the ~24fps the eye reads as
-     * smooth motion (350ms * 24fps ≈ 8.4, so 9 frames is the floor).
+     * settles back on the freshly-rendered data. Deduplicates rapid taps
+     * via a shared [mainHandler] + [animToken] and finishes any displaced
+     * [pendingDone] callback before cancelling its queued frames.
      */
     private fun animateRefreshIcon(context: Context, manager: AppWidgetManager, ids: IntArray, onDone: (() -> Unit)? = null) {
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        mainHandler.removeCallbacksAndMessages(animToken)
+        pendingDone?.invoke()
+        pendingDone = onDone
+
+        val appCtx = context.applicationContext
         val frameAngles = floatArrayOf(0f, 36f, 72f, 108f, 144f, 180f, 216f, 252f, 288f, 324f, 360f)
         val frameDelayMs = 35L
+        val baseUptime = SystemClock.uptimeMillis()
         for ((index, angle) in frameAngles.withIndex()) {
-            handler.postDelayed({
-                val views = buildRemoteViews(context)
+            mainHandler.postAtTime({
+                val views = buildRemoteViews(appCtx)
                 // 360 == 0 visually; land back on 0 so it doesn't creep on repeated taps.
                 views.setFloat(R.id.widget_refresh, "setRotation", if (angle == 360f) 0f else angle)
                 for (id in ids) manager.updateAppWidget(id, views)
-                if (index == frameAngles.lastIndex) onDone?.invoke()
-            }, frameDelayMs * index)
+                if (index == frameAngles.lastIndex) {
+                    val done = pendingDone
+                    pendingDone = null
+                    done?.invoke()
+                }
+            }, animToken, baseUptime + frameDelayMs * index)
         }
     }
 }

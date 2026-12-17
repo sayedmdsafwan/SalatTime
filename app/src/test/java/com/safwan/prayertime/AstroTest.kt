@@ -86,6 +86,74 @@ class AstroTest {
         assertEquals(PrayerOffset(0.0, 0.0), clean["isha"])
     }
 
+    @Test
+    fun computeDay_polarLatitudesNeverReturnNaN() {
+        val polarCases = listOf(
+            Triple(90.0, 6, 21),
+            Triple(90.0, 12, 21),
+            Triple(90.0, 3, 21),
+            Triple(-90.0, 6, 21),
+            Triple(-90.0, 12, 21),
+            Triple(-90.0, 9, 22)
+        )
+        for ((lat, month, day) in polarCases) {
+            val got = Astro.computeDay(2026, month, day, lat, 0.0, 0.0, "hanafi", "karachi")
+            for ((label, value) in listOf(
+                "fajr" to got.fajr,
+                "sunrise" to got.sunrise,
+                "dhuhr" to got.dhuhr,
+                "asr" to got.asr,
+                "maghrib" to got.maghrib,
+                "isha" to got.isha
+            )) {
+                assertTrue(
+                    "lat=$lat date=2026-$month-$day $label should be non-null finite, got $value",
+                    value != null && value.isFinite()
+                )
+            }
+        }
+    }
+
+    @Test
+    fun computeTiltCompensatedHeading_accurateAcrossAllTilts() {
+        val azimuths = floatArrayOf(0f, 45f, 90f, 180f, 270f, 277.5f, 359.5f)
+        val tilts = floatArrayOf(0f, 45f, 75f, 88f, -45f, -75f, -88f)
+        for (psiDeg in azimuths) {
+            for (thetaDeg in tilts) {
+                val r = buildEnuRotationMatrix(psiDeg.toDouble(), thetaDeg.toDouble())
+                val got = QiblaSensorController.computeTiltCompensatedHeading(r)
+                val diff = angularDiffDeg(psiDeg, got)
+                assertTrue(
+                    "azimuth=$psiDeg tilt=$thetaDeg -> got=$got (diff=$diff)",
+                    diff < 0.05f
+                )
+            }
+        }
+    }
+
+    /** Row-major Android ENU rotation matrix for a phone facing true azimuth
+     *  [azimuthDeg] clockwise from North and pitched by [tiltDeg] around X. */
+    private fun buildEnuRotationMatrix(azimuthDeg: Double, tiltDeg: Double): FloatArray {
+        val psi = Math.toRadians(azimuthDeg)
+        val theta = Math.toRadians(tiltDeg)
+        val cP = Math.cos(psi)
+        val sP = Math.sin(psi)
+        val cT = Math.cos(theta)
+        val sT = Math.sin(theta)
+        return floatArrayOf(
+            cP.toFloat(),  (sP * cT).toFloat(), (-sP * sT).toFloat(),
+            (-sP).toFloat(), (cP * cT).toFloat(), (-cP * sT).toFloat(),
+            0f,            sT.toFloat(),         cT.toFloat()
+        )
+    }
+
+    private fun angularDiffDeg(a: Float, b: Float): Float {
+        var d = (b - a) % 360f
+        if (d > 180f) d -= 360f
+        if (d < -180f) d += 360f
+        return Math.abs(d)
+    }
+
     private fun assertClose(label: String, expected: Double?, actual: Double?) {
         if (expected == null || actual == null) {
             assertEquals(label, expected, actual)

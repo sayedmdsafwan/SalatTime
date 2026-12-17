@@ -1,6 +1,7 @@
 package com.safwan.prayertime
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -9,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -68,6 +70,8 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
     // "app backgrounded" case in the class doc above).
     private var qiblaScreenVisible = false
     private var qiblaShowingWorking = false
+    private var hasValidQiblaRect = false
+    private lateinit var backPressedCallback: OnBackPressedCallback
 
     // True once assets/index.html has finished loading. A background GPS fix
     // can only be handed to JS after that (window.__nativeLocationApplied
@@ -132,16 +136,10 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
         // app state lives in localStorage, so reloading is both safe and required.
         webView.loadUrl("file:///android_asset/index.html")
 
-        // Modern replacement for the deprecated onBackPressed() override.
-        // The web app pushes a browser-history entry whenever it navigates
-        // into settings/onboarding/city-picker (see index.html), so
-        // webView.canGoBack() is true while inside that flow and false at
-        // the home/qibla base tabs. Respect that: step back inside the web
-        // app first, and only let the system handle back (closing the app)
-        // once there's nothing left to unwind. This covers both the back
-        // button and the Android 13+ predictive-back gesture, since both
-        // route through this same dispatcher.
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+        // Only intercept back when the WebView is on an overlay screen
+        // (settings/onboard/citypicker). Leaving isEnabled = false on base
+        // tabs preserves Android 13–17 predictive-back animations natively.
+        backPressedCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
                 if (webView.canGoBack()) {
                     webView.goBack()
@@ -150,7 +148,8 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
                     onBackPressedDispatcher.onBackPressed()
                 }
             }
-        })
+        }
+        onBackPressedDispatcher.addCallback(this, backPressedCallback)
     }
 
     private fun setupWebView() {
@@ -189,7 +188,12 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
         webView.webViewClient = object : WebViewClient() {
             private fun handleExternal(url: Uri): Boolean {
                 if (url.scheme == "http" || url.scheme == "https") {
-                    startActivity(Intent(Intent.ACTION_VIEW, url))
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, url))
+                    } catch (_: ActivityNotFoundException) {
+                        // No browser installed — swallow rather than crash or
+                        // replace the app's local asset inside WebView.
+                    }
                     return true
                 }
                 return false
@@ -222,10 +226,8 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
                 if (hasLocationPermission()) {
                     callback.invoke(origin, true, false)
                 } else {
-                    // Stash the callback and ask Android for permission; the
-                    // web app already has a manual-location fallback if the
-                    // user declines, so we simply deny here and let
-                    // onRequestPermissionsResult() re-answer if they accept.
+                    // Deny any prior unanswered callback before stashing the new one.
+                    pendingGeoCallback?.invoke(pendingGeoOrigin, false, false)
                     pendingGeoOrigin = origin
                     pendingGeoCallback = callback
                     ActivityCompat.requestPermissions(
@@ -315,6 +317,9 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (::qiblaSensorController.isInitialized) {
+            qiblaSensorController.refreshDisplayRotation()
+        }
         if (qiblaScreenVisible && ::webView.isInitialized) {
             webView.post {
                 webView.evaluateJavascript(
@@ -323,6 +328,20 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        pendingGeoCallback?.invoke(pendingGeoOrigin, false, false)
+        pendingGeoOrigin = null
+        pendingGeoCallback = null
+        if (::qiblaSensorController.isInitialized) qiblaSensorController.stop()
+        if (::qiblaCompassView.isInitialized) qiblaCompassView.stop()
+        if (::webView.isInitialized) {
+            webView.removeJavascriptInterface("NativeBridge")
+            (webView.parent as? ViewGroup)?.removeView(webView)
+            webView.destroy()
+        }
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -373,20 +392,40 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
         )
     }
 
+    /** [NativeBridge.setDarkMode] — keeps native window background, system
+     *  navigation bar icon tint, and Qibla compass theme synchronized with
+     *  index.html's `state.darkMode` toggle. */
+    fun applyNativeDarkMode(dark: Boolean) {
+        if (::qiblaCompassView.isInitialized) {
+            qiblaCompassView.setDarkMode(dark)
+        }
+        if (::rootContainer.isInitialized) {
+            rootContainer.setBackgroundColor(
+                ContextCompat.getColor(
+                    this,
+                    if (dark) R.color.qibla_paper_dark else R.color.qibla_paper_light
+                )
+            )
+            WindowCompat.getInsetsController(window, rootContainer).isAppearanceLightNavigationBars = !dark
+        }
+    }
+
+    /** [NativeBridge.setCanGoBack] — enables the back callback only when an
+     *  overlay screen is active so predictive-back works on base tabs. */
+    fun setCanGoBack(canGoBack: Boolean) {
+        if (::backPressedCallback.isInitialized) {
+            backPressedCallback.isEnabled = canGoBack
+        }
+    }
+
     /** [NativeBridge.qiblaVisible] — called whenever the Qibla screen
      *  becomes visible/hidden in the WebView. Must run on the UI thread
      *  (NativeBridge dispatches it there via runOnUiThread). */
     fun setQiblaVisible(visible: Boolean, dark: Boolean) {
         qiblaScreenVisible = visible
         qiblaShowingWorking = false
-        qiblaCompassView.setDarkMode(dark)
-        rootContainer.setBackgroundColor(
-            ContextCompat.getColor(
-                this,
-                if (dark) R.color.qibla_paper_dark else R.color.qibla_paper_light
-            )
-        )
-        WindowCompat.getInsetsController(window, rootContainer).isAppearanceLightNavigationBars = !dark
+        hasValidQiblaRect = false
+        applyNativeDarkMode(dark)
         if (visible) {
             val (lat, lon) = qiblaLatLon() ?: run {
                 // Recipe not synced yet (e.g. onboarding not finished) —
@@ -397,26 +436,14 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
                 return
             }
             qiblaCompassView.setQiblaBearingDeg(Astro.qiblaBearing(lat, lon).toFloat())
+            qiblaCompassView.setCalibrating(true)
             qiblaCompassView.resetHeading()
             qiblaSensorController.setLocation(lat, lon)
-            // Deliberately NOT set to VISIBLE here. qiblaVisible() and
-            // qiblaRingRect() are two separate, independently-dispatched
-            // JS-interface calls — index.html's startCompassNative() calls
-            // them back to back, but nothing guarantees this method and
-            // setQiblaRingRect() land on the UI thread's message queue with
-            // no draw pass in between. activity_main.xml gives #qibla_overlay
-            // an explicit 0dp default specifically so it can never be
-            // measured with the ambiguous "wrap_content parent + MATCH_PARENT
-            // child" combination that used to let it expand toward
-            // full-screen size and draw the ring/needle right on top of
-            // everything below it — but a rect from a PREVIOUS Qibla-screen
-            // visit could still be sitting in layoutParams from last time.
-            // Resetting to a definite 0x0 here too, and staying GONE,
-            // guarantees the overlay can only ever become visible together
-            // with a freshly-measured rect for THIS visit — see
-            // setQiblaRingRect() below, which is the only place that flips
-            // it to VISIBLE.
+            // Reset to 0x0 and stay GONE until setQiblaRingRect() supplies
+            // this visit's freshly-measured bounds.
             qiblaOverlay.layoutParams = FrameLayout.LayoutParams(0, 0)
+            qiblaOverlay.translationX = 0f
+            qiblaOverlay.translationY = 0f
             qiblaCompassView.start()
             qiblaSensorController.start()
         } else {
@@ -427,32 +454,24 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
     }
 
     /** [NativeBridge.qiblaRingRect] — positions/sizes [qiblaOverlay] to sit
-     *  exactly on top of the WebView's `#qibla-compass-stack`, and is the
-     *  ONLY place that reveals it (see the comment in [setQiblaVisible]
-     *  above for why visibility and sizing are deliberately coupled here
-     *  rather than being set independently). Values are CSS px (== dp,
-     *  since this WebView is configured with initial-scale=1.0/
-     *  width=device-width and no layout-affecting textZoom), so they're
-     *  converted to real px via the display density the same way any
-     *  other dp value in this app would be. */
+     *  exactly on top of the WebView's `#qibla-compass-stack`. When width and
+     *  height haven't changed (e.g. during scroll), only GPU translation is
+     *  updated — avoiding `LayoutParams` allocations and layout passes. */
     fun setQiblaRingRect(leftCssPx: Float, topCssPx: Float, widthCssPx: Float, heightCssPx: Float) {
-        // A zero/negative measurement means JS measured
-        // #qibla-compass-stack before it was actually laid out (or it's
-        // simply not on screen right now) — never reveal the overlay off
-        // of a degenerate rect like that.
         if (widthCssPx <= 0f || heightCssPx <= 0f) return
         val density = resources.displayMetrics.density
-        val params = FrameLayout.LayoutParams(
-            (widthCssPx * density).toInt(),
-            (heightCssPx * density).toInt()
-        )
-        params.leftMargin = (leftCssPx * density).toInt()
-        params.topMargin = (topCssPx * density).toInt()
-        qiblaOverlay.layoutParams = params
-        // Only reveal if the Qibla screen is still the one actually
-        // showing — a rect can in principle arrive after the user already
-        // navigated away (setQiblaVisible(false, ...) already ran), and
-        // this must never re-show a now-stale overlay.
+        val widthPx = (widthCssPx * density).toInt()
+        val heightPx = (heightCssPx * density).toInt()
+        if (widthPx <= 0 || heightPx <= 0) return
+
+        val lp = qiblaOverlay.layoutParams
+        if (lp == null || lp.width != widthPx || lp.height != heightPx) {
+            qiblaOverlay.layoutParams = FrameLayout.LayoutParams(widthPx, heightPx)
+        }
+        qiblaOverlay.translationX = leftCssPx * density
+        qiblaOverlay.translationY = topCssPx * density
+        hasValidQiblaRect = true
+
         if (qiblaScreenVisible) qiblaOverlay.visibility = android.view.View.VISIBLE
     }
 
@@ -462,22 +481,27 @@ class MainActivity : AppCompatActivity(), QiblaSensorController.Listener {
         qiblaCompassView.setHeading(headingDeg)
         if (!qiblaShowingWorking && qiblaScreenVisible) {
             // Late-arriving reading after an unavailable timeout already
-            // fired — same self-correcting behavior the JS fallback has
-            // (it never tears down its listeners just because its own
-            // 2.5s grace-period timer expired).
+            // fired — restore the overlay cleanly if a valid rect is known.
             qiblaShowingWorking = true
-            qiblaOverlay.visibility = android.view.View.VISIBLE
+            if (hasValidQiblaRect) qiblaOverlay.visibility = android.view.View.VISIBLE
             qiblaCompassView.start()
             pushQiblaWorking(calibrating = false)
         }
     }
 
     override fun onCalibrationStateChanged(calibrating: Boolean) {
-        qiblaShowingWorking = true
+        qiblaCompassView.setCalibrating(calibrating)
+        if (!qiblaScreenVisible) return
+        if (!qiblaShowingWorking) {
+            qiblaShowingWorking = true
+            if (hasValidQiblaRect) qiblaOverlay.visibility = android.view.View.VISIBLE
+            qiblaCompassView.start()
+        }
         pushQiblaWorking(calibrating)
     }
 
     override fun onUnavailable() {
+        qiblaShowingWorking = false
         qiblaOverlay.visibility = android.view.View.GONE
         qiblaCompassView.stop()
         val (lat, lon) = qiblaLatLon() ?: (null to null)

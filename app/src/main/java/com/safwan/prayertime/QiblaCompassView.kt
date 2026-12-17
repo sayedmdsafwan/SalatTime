@@ -5,8 +5,11 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.Build
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.Choreographer
+import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.core.content.ContextCompat
 import kotlin.math.abs
@@ -50,64 +53,147 @@ class QiblaCompassView @JvmOverloads constructor(
     private var hasReading = false
 
     // SINGLE time-based smoothing stage (runs once per display frame).
-    // Previously a per-sensor-event low-pass (factor 0.15-0.55) was stacked
-    // on top of a per-frame ease: two filters in series added ~150-200ms of
-    // lag and made the feel depend on the sensor's event rate. The rotation
-    // vector is already fused/filtered by the OS, so only light damping is
-    // needed. Time constant shrinks as the error grows: ~70ms for tiny
-    // jitter (stays calm), ~20ms for fast turns (keeps up with the phone).
-    private val tauSlowMs = 70f
-    private val tauFastMs = 20f
-    private val tauRampDeg = 20f
+    // The rotation vector is already fused/filtered by the OS, so only light
+    // damping is needed: ~36ms for tiny jitter (stays calm), ~12ms for fast
+    // turns (snappy, native-grade responsiveness).
+    private val tauSlowMs = 36f
+    private val tauFastMs = 12f
+    private val tauRampDeg = 14f
+
+    // Alignment lock + subtle glow feedback when pointing at Qibla.
+    private var isCalibrating = true
+    private var isAligned = false
+    private var alignGlow = 0f
+    private var lastHapticMs = 0L
 
     private var lastFrameTimeNanos = 0L
     private var running = false
+    private var frameScheduled = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
+            frameScheduled = false
             if (!running) return
-            Choreographer.getInstance().postFrameCallback(this)
+
+            val dtMs = if (lastFrameTimeNanos == 0L) 16.7
+                else min((frameTimeNanos - lastFrameTimeNanos) / 1_000_000.0, 100.0)
+            lastFrameTimeNanos = frameTimeNanos
+
+            var needsInvalidate = false
+            var needleSettled = true
+
             if (hasReading) {
-                val dtMs = if (lastFrameTimeNanos == 0L) 16.7
-                    else min((frameTimeNanos - lastFrameTimeNanos) / 1_000_000.0, 100.0)
-                lastFrameTimeNanos = frameTimeNanos
                 val delta = shortestDelta(needleRotation, targetRotation)
-                val t = min(abs(delta) / tauRampDeg, 1f)
-                val tauMs = tauSlowMs - (tauSlowMs - tauFastMs) * t
-                val frameFactor = (1.0 - Math.exp(-dtMs / tauMs.toDouble())).toFloat()
-                // Snap when practically converged and skip the redraw — saves
-                // battery and avoids sub-pixel shimmer when the phone is still.
                 if (abs(delta) < 0.02f) {
-                    if (delta != 0f) { needleRotation = targetRotation; invalidate() }
+                    if (delta != 0f) {
+                        needleRotation = targetRotation
+                        needsInvalidate = true
+                    }
                 } else {
+                    val t = min(abs(delta) / tauRampDeg, 1f)
+                    val tauMs = tauSlowMs - (tauSlowMs - tauFastMs) * t
+                    val frameFactor = (1.0 - Math.exp(-dtMs / tauMs.toDouble())).toFloat()
                     needleRotation += delta * frameFactor
-                    invalidate()
+                    needsInvalidate = true
+                    needleSettled = false
                 }
+            }
+
+            val targetGlow = if (isAligned) 1f else 0f
+            val glowDelta = targetGlow - alignGlow
+            val glowSettled: Boolean
+            if (abs(glowDelta) < 0.005f) {
+                if (alignGlow != targetGlow) {
+                    alignGlow = targetGlow
+                    needsInvalidate = true
+                }
+                glowSettled = true
             } else {
-                lastFrameTimeNanos = frameTimeNanos
+                val glowFactor = (1.0 - Math.exp(-dtMs / ALIGN_GLOW_TAU_MS)).toFloat()
+                alignGlow += glowDelta * glowFactor
+                needsInvalidate = true
+                glowSettled = false
+            }
+
+            if (needsInvalidate) invalidate()
+
+            if (!needleSettled || !glowSettled) {
+                scheduleFrameIfNeeded()
+            } else {
+                // Auto-sleep Choreographer when both needle and glow have converged.
+                lastFrameTimeNanos = 0L
             }
         }
     }
 
+    private fun scheduleFrameIfNeeded() {
+        if (!running || frameScheduled) return
+        frameScheduled = true
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun updateAlignmentState() {
+        if (!hasReading || isCalibrating) {
+            isAligned = false
+            return
+        }
+        val err = abs(shortestDelta(0f, targetRotation))
+        if (!isAligned && err <= ALIGN_ENTER_DEG) {
+            isAligned = true
+            val nowMs = SystemClock.uptimeMillis()
+            if (nowMs - lastHapticMs >= ALIGN_HAPTIC_COOLDOWN_MS) {
+                lastHapticMs = nowMs
+                val feedback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HapticFeedbackConstants.CONFIRM
+                } else {
+                    HapticFeedbackConstants.CLOCK_TICK
+                }
+                performHapticFeedback(feedback)
+            }
+        } else if (isAligned && err >= ALIGN_EXIT_DEG) {
+            isAligned = false
+        }
+    }
+
     /** Called from [QiblaSensorController.Listener.onHeading]. [headingDeg]
-     *  is a true compass heading, 0-360. Applies the same adaptive
-     *  low-pass filter as index.html's attachOrientation()/handle(). */
+     *  is a true compass heading, 0-360. */
     fun setHeading(headingDeg: Float) {
         if (smoothedHeading == null) {
             smoothedHeading = headingDeg
             needleRotation = qiblaBearingDeg - headingDeg
             targetRotation = needleRotation
-        } else {
-            // No extra filtering here — easing happens once, per frame, in
-            // frameCallback. Just move the target along the shortest path.
-            smoothedHeading = headingDeg
-            targetRotation += shortestDelta(targetRotation, qiblaBearingDeg - headingDeg)
+            hasReading = true
+            updateAlignmentState()
+            invalidate()
+            scheduleFrameIfNeeded()
+            return
         }
+        // No extra filtering here — easing happens once, per frame, in
+        // frameCallback. Just move the target along the shortest path.
+        smoothedHeading = headingDeg
+        targetRotation += shortestDelta(targetRotation, qiblaBearingDeg - headingDeg)
         hasReading = true
+        updateAlignmentState()
+        scheduleFrameIfNeeded()
     }
 
     fun setQiblaBearingDeg(bearing: Float) {
         qiblaBearingDeg = bearing
+        val heading = smoothedHeading
+        if (hasReading && heading != null) {
+            targetRotation += shortestDelta(targetRotation, qiblaBearingDeg - heading)
+            updateAlignmentState()
+            scheduleFrameIfNeeded()
+            invalidate()
+        }
+    }
+
+    fun setCalibrating(calibrating: Boolean) {
+        if (isCalibrating != calibrating) {
+            isCalibrating = calibrating
+            updateAlignmentState()
+            scheduleFrameIfNeeded()
+        }
     }
 
     fun setDarkMode(dark: Boolean) {
@@ -125,17 +211,23 @@ class QiblaCompassView @JvmOverloads constructor(
         hasReading = false
         needleRotation = 0f
         targetRotation = 0f
+        isAligned = false
+        alignGlow = 0f
+        lastHapticMs = 0L
+        invalidate()
     }
 
     fun start() {
         if (running) return
         running = true
         lastFrameTimeNanos = 0L
-        Choreographer.getInstance().postFrameCallback(frameCallback)
+        scheduleFrameIfNeeded()
     }
 
     fun stop() {
         running = false
+        frameScheduled = false
+        lastFrameTimeNanos = 0L
         Choreographer.getInstance().removeFrameCallback(frameCallback)
     }
 
@@ -156,6 +248,23 @@ class QiblaCompassView @JvmOverloads constructor(
     private var cHair = 0
     private var cBrand = 0
     private val targetPath = Path()
+    private val density = resources.displayMetrics.density
+    private val fontMetrics = Paint.FontMetrics()
+    private val rectShaftMuted = RectF(10.8f, 13f, 13.2f, 21f)
+    private val rectShaftAccent = RectF(10.8f, 8f, 13.2f, 13.3f)
+    private val rectKaabaBody = RectF(8.6f, 1.5f, 15.4f, 8f)
+    private val rectKaabaBand = RectF(8.6f, 3.6f, 15.4f, 5.1f)
+
+    // Cached layout geometry — recomputed only in onSizeChanged() so onDraw()
+    // performs zero allocations and zero redundant trig/layout math.
+    private var cachedCx = 0f
+    private var cachedCy = 0f
+    private var cachedRadius = 0f
+    private var cachedLabelRadius = 0f
+    private var cachedInsetWidth = 0f
+    private var cachedSvgSize = 0f
+    private var cachedNeedleScale = 1f
+    private val cachedRingBorderStroke = 1f * density
 
     init {
         refreshColors()
@@ -171,7 +280,11 @@ class QiblaCompassView @JvmOverloads constructor(
     }
 
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val ringBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val ringBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = cachedRingBorderStroke
+    }
+    private val alignGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val insetRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val dialLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -188,136 +301,143 @@ class QiblaCompassView @JvmOverloads constructor(
         color = ContextCompat.getColor(context, R.color.qibla_needle_kaaba_band)
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0 || h <= 0) return
-
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) {
+            cachedRadius = 0f
+            return
+        }
+        val wf = w.toFloat()
+        val hf = h.toFloat()
         // Layout mirrors index.html: .compass-target (triangle, 11px tall +
         // 4px margin-bottom) sits above a 260x260 .compass-ring, both
-        // centered horizontally — 11+4+260 = 275px total stack height. We
-        // scale that same proportion to whatever size the WebView actually
-        // measured (see setQiblaRingRect()).
-        val targetH = h * (15f / 275f)
+        // centered horizontally — 11+4+260 = 275px total stack height.
+        val targetH = hf * (15f / 275f)
         val ringTop = targetH
-        // SAFETY_SHRINK leaves deliberate breathing room below the ring:
-        // without it, the ring filled the ENTIRE remaining height with
-        // zero margin, so any tiny sub-pixel rounding between the WebView's
-        // CSS-px measurement and the native px conversion was enough to
-        // visibly overlap the hint text right below it — confirmed on a
-        // real device. A few percent smaller than the "ideal" 260px design
-        // size is a small, deliberate trade-off against ever touching
-        // adjacent text again.
-        val ringSize = min(w, h - ringTop) * SAFETY_SHRINK
-        val ringLeft = (w - ringSize) / 2f
-        val cx = ringLeft + ringSize / 2f
-        val cy = ringTop + ringSize / 2f
-        val radius = ringSize / 2f
+        // SAFETY_SHRINK leaves deliberate breathing room below the ring so
+        // sub-pixel rounding never touches the hint text below it.
+        val ringSize = min(wf, hf - ringTop) * SAFETY_SHRINK
+        val ringLeft = (wf - ringSize) / 2f
+        cachedCx = ringLeft + ringSize / 2f
+        cachedCy = ringTop + ringSize / 2f
+        cachedRadius = ringSize / 2f
+        cachedLabelRadius = cachedRadius * 0.86f
+        cachedInsetWidth = cachedRadius * (10f / 130f)
+        cachedSvgSize = (cachedRadius * 2f) * (150f / 260f)
+        cachedNeedleScale = cachedSvgSize / 24f
 
-        drawTargetMarker(canvas, cx, targetH)
-        drawRing(canvas, cx, cy, radius)
-        drawDial(canvas, cx, cy, radius)
-        drawNeedle(canvas, cx, cy, radius)
-    }
+        insetRingPaint.strokeWidth = cachedInsetWidth
+        dialLabelPaint.textSize = cachedRadius * 0.16f
 
-    private fun drawTargetMarker(canvas: Canvas, cx: Float, targetH: Float) {
         val triH = targetH * (11f / 15f)
         val triHalfW = triH * (7f / 11f)
-        targetPaint.color = cBrand
         targetPath.reset()
-        targetPath.moveTo(cx - triHalfW, triH)
-        targetPath.lineTo(cx + triHalfW, triH)
-        targetPath.lineTo(cx, 0f)
+        targetPath.moveTo(cachedCx - triHalfW, triH)
+        targetPath.lineTo(cachedCx + triHalfW, triH)
+        targetPath.lineTo(cachedCx, 0f)
         targetPath.close()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (cachedRadius <= 0f) return
+
+        drawTargetMarker(canvas)
+        drawRing(canvas)
+        drawDial(canvas)
+        drawNeedle(canvas)
+    }
+
+    private fun drawTargetMarker(canvas: Canvas) {
+        targetPaint.color = cBrand
         canvas.drawPath(targetPath, targetPaint)
     }
 
-    private fun drawRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+    private fun drawRing(canvas: Canvas) {
+        val cx = cachedCx
+        val cy = cachedCy
+        val radius = cachedRadius
+
         ringPaint.color = cPaperCard
         canvas.drawCircle(cx, cy, radius, ringPaint)
 
         ringBorderPaint.color = cHair
-        ringBorderPaint.strokeWidth = 1f * resources.displayMetrics.density
-        canvas.drawCircle(cx, cy, radius - ringBorderPaint.strokeWidth / 2f, ringBorderPaint)
+        canvas.drawCircle(cx, cy, radius - cachedRingBorderStroke / 2f, ringBorderPaint)
 
         // Inset ring: CSS's `inset 0 0 0 10px var(--paper)`.
-        val insetWidth = radius * (10f / 130f)
         insetRingPaint.color = cPaper
-        insetRingPaint.strokeWidth = insetWidth
-        canvas.drawCircle(cx, cy, radius - insetWidth / 2f, insetRingPaint)
+        canvas.drawCircle(cx, cy, radius - cachedInsetWidth / 2f, insetRingPaint)
+
+        // Subtle emerald glow halo + crisp highlight border when locked onto Qibla.
+        if (alignGlow > 0.005f) {
+            alignGlowPaint.color = cBrand
+            alignGlowPaint.alpha = (alignGlow * 72f).toInt().coerceIn(0, 255)
+            alignGlowPaint.strokeWidth = 6f * density
+            canvas.drawCircle(cx, cy, radius - cachedRingBorderStroke / 2f, alignGlowPaint)
+
+            alignGlowPaint.alpha = (alignGlow * 230f).toInt().coerceIn(0, 255)
+            alignGlowPaint.strokeWidth = 2.2f * density
+            canvas.drawCircle(cx, cy, radius - 1.1f * density, alignGlowPaint)
+        }
     }
 
-    private val dialLabels = listOf("N" to 0f, "E" to 90f, "S" to 180f, "W" to 270f)
-
-    private fun drawDial(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+    private fun drawDial(canvas: Canvas) {
+        val cx = cachedCx
+        val cy = cachedCy
         // Dial rotates opposite to heading, same derivation as the JS
         // version's targetDialRotation, so N always points true north.
         val dialRotation = needleRotation - qiblaBearingDeg
-        val labelRadius = radius * (0.86f)
-        dialLabelPaint.textSize = radius * 0.16f
         canvas.save()
         canvas.rotate(dialRotation, cx, cy)
-        for ((label, angleDeg) in dialLabels) {
-            val rad = Math.toRadians((angleDeg - 90).toDouble())
-            val lx = cx + (labelRadius * Math.cos(rad)).toFloat()
-            val ly = cy + (labelRadius * Math.sin(rad)).toFloat()
+        for (i in 0..3) {
+            val label = CARDINAL_LABELS[i]
+            val lx = cx + cachedLabelRadius * CARDINAL_DX[i]
+            val ly = cy + cachedLabelRadius * CARDINAL_DY[i]
             canvas.save()
             // Counter-rotate each label so the letters themselves stay
-            // upright as the dial spins, matching the CSS version (its
-            // N/E/S/W spans are positioned, not individually rotated).
+            // upright as the dial spins, matching the CSS version.
             canvas.rotate(-dialRotation, lx, ly)
-            dialLabelPaint.color = if (label == "N") cInk else cMuted
-            dialLabelPaint.isFakeBoldText = label == "N"
-            val fm = dialLabelPaint.fontMetrics
-            canvas.drawText(label, lx, ly - (fm.ascent + fm.descent) / 2f, dialLabelPaint)
+            val isNorth = i == 0
+            dialLabelPaint.color = if (isNorth) cInk else cMuted
+            dialLabelPaint.isFakeBoldText = isNorth
+            dialLabelPaint.getFontMetrics(fontMetrics)
+            canvas.drawText(label, lx, ly - (fontMetrics.ascent + fontMetrics.descent) / 2f, dialLabelPaint)
             canvas.restore()
         }
         canvas.restore()
     }
 
-    private fun drawNeedle(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+    private fun drawNeedle(canvas: Canvas) {
+        val cx = cachedCx
+        val cy = cachedCy
         canvas.save()
         canvas.rotate(needleRotation, cx, cy)
-
-        // index.html's actual needle markup:
-        //   <div class="compass-needle" ...> <!-- fills the 260px ring -->
-        //     <svg viewBox="0 0 24 24" width="150" height="150" ...>
-        // i.e. the SVG itself renders at a FIXED 150px inside the 260px
-        // ring (not stretched to fill it), then centered by the parent
-        // div's flex centering. Scaling to the full ring diameter (a
-        // previous version of this code did `radius*2/24`) made the
-        // needle ~1.73x too big and overflow past the ring into the hint
-        // text below it — confirmed visually on-device. Scale
-        // proportionally to whatever the ring's actual measured size is,
-        // using the exact 150/260 ratio from the source markup, so this
-        // stays correct at any screen density/size, not just the 260px
-        // design reference.
-        val svgSize = (radius * 2f) * (150f / 260f)
-        val scale = svgSize / 24f
-        canvas.translate(cx - svgSize / 2f, cy - svgSize / 2f)
-        canvas.scale(scale, scale)
+        canvas.translate(cx - cachedSvgSize / 2f, cy - cachedSvgSize / 2f)
+        canvas.scale(cachedNeedleScale, cachedNeedleScale)
 
         // Muted lower shaft.
-        canvas.drawRoundRect(RectF(10.8f, 13f, 13.2f, 21f), 1.2f, 1.2f, needleShaftMutedPaint)
+        canvas.drawRoundRect(rectShaftMuted, 1.2f, 1.2f, needleShaftMutedPaint)
         // Accent upper shaft.
-        canvas.drawRect(RectF(10.8f, 8f, 13.2f, 13.3f), needleShaftAccentPaint)
+        canvas.drawRect(rectShaftAccent, needleShaftAccentPaint)
         // Kaaba body.
-        canvas.drawRoundRect(RectF(8.6f, 1.5f, 15.4f, 8f), 0.9f, 0.9f, needleKaabaBodyPaint)
+        canvas.drawRoundRect(rectKaabaBody, 0.9f, 0.9f, needleKaabaBodyPaint)
         // Gold band.
-        canvas.drawRect(RectF(8.6f, 3.6f, 15.4f, 5.1f), needleKaabaBandPaint)
+        canvas.drawRect(rectKaabaBand, needleKaabaBandPaint)
 
         canvas.restore()
     }
 
     companion object {
         // How much smaller than the "ideal" available space the ring is
-        // drawn — see the comment in onDraw() for why this exists. 0.92
-        // leaves ~8% of the allocated height as margin, comfortably
-        // covering measurement rounding between the WebView's CSS-px rect
-        // and the native px conversion — verified to have room to spare,
-        // not just barely enough.
+        // drawn — leaves ~8% breathing room against measurement rounding.
         private const val SAFETY_SHRINK = 0.92f
+        private const val ALIGN_ENTER_DEG = 3.0f
+        private const val ALIGN_EXIT_DEG = 6.0f
+        private const val ALIGN_HAPTIC_COOLDOWN_MS = 600L
+        private const val ALIGN_GLOW_TAU_MS = 90.0
+
+        private val CARDINAL_LABELS = arrayOf("N", "E", "S", "W")
+        private val CARDINAL_DX = floatArrayOf(0f, 1f, 0f, -1f)
+        private val CARDINAL_DY = floatArrayOf(-1f, 0f, 1f, 0f)
     }
 }

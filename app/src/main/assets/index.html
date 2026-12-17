@@ -6,7 +6,8 @@
   <title>Salat & Qibla</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
   <style>
     /* ============================================================
        DESIGN TOKENS
@@ -53,7 +54,7 @@
        RESET & BASE
        ============================================================ */
     *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
-    html,body{height:100%;}
+    html,body{height:100%;touch-action:manipulation;}
     body{
       font-family:"Plus Jakarta Sans","Hind Siliguri",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
       background:var(--paper);
@@ -62,7 +63,7 @@
       -webkit-font-smoothing:antialiased;
     }
     html[lang="bn"] body{ font-family:"Hind Siliguri","Plus Jakarta Sans",-apple-system,sans-serif; }
-    button{font-family:inherit;border:none;background:none;cursor:pointer;color:inherit;}
+    button{font-family:inherit;border:none;background:none;cursor:pointer;color:inherit;touch-action:manipulation;}
     input,select{font-family:inherit;}
     ::-webkit-scrollbar{display:none;}
     :focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
@@ -378,6 +379,11 @@
       box-shadow:inset 0 0 0 10px var(--paper);
       border:1px solid var(--hair);
       position:relative;display:flex;align-items:center;justify-content:center;
+      transition:border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .compass-ring.aligned{
+      border-color:var(--accent);
+      box-shadow:inset 0 0 0 10px var(--paper), 0 0 0 2px var(--accent), 0 0 18px 2px rgba(29,107,84,0.32);
     }
     .compass-needle{
       width:100%;height:100%;position:absolute;top:0;left:0;
@@ -516,7 +522,7 @@
     .toast{
       position:fixed;bottom:92px;left:50%;transform:translateX(-50%) translateY(20px);
       background:var(--ink);color:var(--paper);padding:11px 18px;border-radius:12px;font-size:13.5px;
-      opacity:0;pointer-events:none;transition:all 0.25s ease;z-index:100;max-width:80%;text-align:center;
+      opacity:0;pointer-events:none;transition:opacity 0.25s ease, transform 0.25s ease;z-index:100;max-width:80%;text-align:center;
     }
     .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
 
@@ -1121,7 +1127,7 @@
       ["Madaripur","মাদারীপুর",23.1641,90.1897],["Gopalganj","গোপালগঞ্জ",23.0050,89.8266],
       ["Rajbari","রাজবাড়ী",23.7574,89.6444],["Sherpur","শেরপুর",25.0208,90.0153],
       ["Netrokona","নেত্রকোণা",24.8709,90.7276],["Kishoreganj","কিশোরগঞ্জ",24.4260,90.7766]
-    ].map(c=>({name:c[0],nameBn:c[1],lat:c[2],lon:c[3],country:"BD",tz:"Asia/Dhaka",pop:0}));
+    ].map(c=>({name:c[0],nameLower:c[0].toLowerCase(),nameBn:c[1],lat:c[2],lon:c[3],country:"BD",tz:"Asia/Dhaka",pop:0}));
 
     /* Curated list: every country's capital plus the ~1,750 highest-
        population cities worldwide. Format per line: Name|lat|lon|Country|TZ|pop */
@@ -2922,14 +2928,21 @@
     // (city picker opened, or a GPS fix needs a label/timezone), and
     // memoizes the result so it's only ever parsed once per session.
     let _otherCache = null;
+    let _allCities = null;
+    let _popularCache = null;
+    let _nearestLat = NaN, _nearestLon = NaN, _nearestResult = null;
     function getOther(){
       if(_otherCache === null){
         _otherCache = OTHER_RAW.trim().split("\n").map(function(line){
           const p = line.trim().split("|");
-          return { name:p[0], nameBn:p[0], lat:+p[1], lon:+p[2], country:p[3], tz:p[4]||null, pop:+p[5] };
+          return { name:p[0], nameLower:p[0].toLowerCase(), nameBn:p[0], lat:+p[1], lon:+p[2], country:p[3], tz:p[4]||null, pop:+p[5] };
         });
       }
       return _otherCache;
+    }
+    function getAllCities(){
+      if(_allCities === null) _allCities = bd.concat(getOther());
+      return _allCities;
     }
 
     const POPULAR_NAMES = [
@@ -2939,13 +2952,15 @@
       ["New York","United States of America"],["Doha","Qatar"],["Jakarta","Indonesia"]
     ];
     function findPopular(){
+      if(_popularCache !== null) return _popularCache;
       const other = getOther();
       const out = [];
       POPULAR_NAMES.forEach(([n,c])=>{
         const hit = other.find(o=>o.name===n && o.country===c);
         if(hit) out.push(hit);
       });
-      return out;
+      _popularCache = out;
+      return _popularCache;
     }
 
     function search(q, limit){
@@ -2953,11 +2968,10 @@
       limit = limit || 60;
       if(!q) return { bd, other:[], popular: findPopular(), empty:true };
       const scoreArr = arr => arr
-        .filter(c=>c.name.toLowerCase().includes(q) || (c.nameBn && c.nameBn.includes(q)))
+        .filter(c=>c.nameLower.includes(q) || (c.nameBn && c.nameBn.includes(q)))
         .sort((a,b)=>{
-          const an = a.name.toLowerCase(), bn = b.name.toLowerCase();
-          const aStarts = an.startsWith(q) ? 0 : 1;
-          const bStarts = bn.startsWith(q) ? 0 : 1;
+          const aStarts = a.nameLower.startsWith(q) ? 0 : 1;
+          const bStarts = b.nameLower.startsWith(q) ? 0 : 1;
           if(aStarts !== bStarts) return aStarts - bStarts;
           return (b.pop||0) - (a.pop||0);
         });
@@ -2978,13 +2992,18 @@
       return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
     }
     function nearest(lat, lon){
+      if(lat === _nearestLat && lon === _nearestLon) return _nearestResult;
+      const all = getAllCities();
       let best = null, bestDist = Infinity;
-      bd.concat(getOther()).forEach(c=>{
+      for(let i = 0; i < all.length; i++){
+        const c = all[i];
         const d = haversineKm(lat, lon, c.lat, c.lon);
         if(d < bestDist){ bestDist = d; best = c; }
-      });
-      if(!best) return null;
-      return { city:best, distanceKm:bestDist };
+      }
+      _nearestLat = lat;
+      _nearestLon = lon;
+      _nearestResult = best ? { city:best, distanceKm:bestDist } : null;
+      return _nearestResult;
     }
 
     return { bd, get other(){ return getOther(); }, search, nearest };
@@ -3066,7 +3085,7 @@
       const num = -dsin(angle) - dsin(lat)*dsin(decl);
       const den = dcos(lat)*dcos(decl);
       const cosH = num/den;
-      if (cosH > 1 || cosH < -1) return null;
+      if (!Number.isFinite(cosH) || cosH > 1 || cosH < -1) return null;
       const H = darccos(cosH)/15;
       return ccw ? noon - H : noon + H;
     }
@@ -3173,15 +3192,22 @@
      Falls back to a longitude-based estimate if unsupported.
      ============================================================ */
   const TZ = (function(){
+    const _dtfCache = Object.create(null);
+    function getDtf(tzId){
+      if(!_dtfCache[tzId]){
+        _dtfCache[tzId] = new Intl.DateTimeFormat("en-US", {
+          timeZone: tzId, hourCycle:"h23",
+          year:"numeric", month:"2-digit", day:"2-digit",
+          hour:"2-digit", minute:"2-digit", second:"2-digit"
+        });
+      }
+      return _dtfCache[tzId];
+    }
     function offsetFor(tzId, lon, date){
       date = date || new Date();
       if(tzId){
         try{
-          const dtf = new Intl.DateTimeFormat("en-US", {
-            timeZone: tzId, hourCycle:"h23",
-            year:"numeric", month:"2-digit", day:"2-digit",
-            hour:"2-digit", minute:"2-digit", second:"2-digit"
-          });
+          const dtf = getDtf(tzId);
           const parts = {};
           dtf.formatToParts(date).forEach(p=>{ parts[p.type] = p.value; });
           const asUTC = Date.UTC(+parts.year, +parts.month-1, +parts.day, +parts.hour, +parts.minute, +parts.second);
@@ -3263,6 +3289,13 @@
     prayerOffsets: { fajr:{start:0,end:0}, dhuhr:{start:0,end:0}, asr:{start:0,end:0}, maghrib:{start:0,end:0}, isha:{start:0,end:0} }, // minutes, applied after Astro calc
     locationRefreshFreq: 1  // times/day the native side auto-refreshes GPS in the background (1|6|12|24) — see Settings > Auto Location Update
   }, Store.load());
+  // Guard against corrupted or non-numeric saved coordinates in localStorage.
+  if(typeof state.lat !== "number" || !isFinite(state.lat) || state.lat < -90 || state.lat > 90 ||
+     typeof state.lon !== "number" || !isFinite(state.lon) || state.lon < -180 || state.lon > 180){
+    state.lat = null;
+    state.lon = null;
+    state.locationMode = null;
+  }
   // Older builds could persist city names with stray leading spaces (OTHER_RAW indentation).
   if (typeof state.cityName === "string") state.cityName = state.cityName.trim();
   if (typeof state.cityNameBn === "string") state.cityNameBn = state.cityNameBn.trim();
@@ -3298,6 +3331,7 @@
   if([1,6,12,24].indexOf(state.locationRefreshFreq) === -1) state.locationRefreshFreq = 1;
 
   let lastScreen = "home";
+  let onboardReturnScreen = "home";
 
   // ---------- Back navigation (settings/onboard/citypicker overlay) ----------
   // The Android WebView's back gesture only does something useful if there's
@@ -3323,21 +3357,31 @@
       overlayPushed = false;
     }
   }
+  function syncCanGoBack(){
+    if(hasNativeBridge() && typeof NativeBridge.setCanGoBack === "function"){
+      try{ NativeBridge.setCanGoBack(overlayPushed); }catch(err){ /* best-effort */ }
+    }
+  }
   window.addEventListener("popstate", ()=>{
     if(overlayPushed){
       overlayPushed = false;
+      syncCanGoBack();
       inPopHandler = true;
       showScreen(lastScreen || "home");
       inPopHandler = false;
     }
   });
 
-  // Re-checks the Auto Location Update permission hint and refreshes the
-  // home screen immediately when the app returns to the foreground so the
-  // live countdown and active prayer card are never stale.
+  // Re-checks the Auto Location Update permission hint, refreshes the home
+  // screen, and pauses/resumes the JS compass cleanly on tab backgrounding.
   document.addEventListener("visibilitychange", ()=>{
-    if(!document.hidden){
+    if(document.hidden){
+      if(!hasNativeQibla() && compassStarted) stopCompassJs();
+    } else {
       if(state.lat !== null) renderHome();
+      if(!hasNativeQibla() && document.getElementById("screen-qibla").classList.contains("active")){
+        startCompass();
+      }
       if(document.getElementById("screen-settings").classList.contains("active")){
         renderAutoRefreshSettings();
       }
@@ -3384,6 +3428,7 @@
   // only get the corrected offset the moment they next opened the app;
   // the widget scheduled natively in the meantime would silently use the
   // stale device timezone instead.
+  let _lastNativeSyncJson = null;
   function syncPrayerDataToNative(){
     if(!hasNativeBridge() || state.lat===null) return;
     const nearestForTz = CityDB.nearest(state.lat, state.lon);
@@ -3400,7 +3445,9 @@
       nearestTz: nearestForTz ? nearestForTz.city.tz : null,
       nearestDistanceKm: nearestForTz ? nearestForTz.distanceKm : null
     };
-    try{ NativeBridge.syncPrayerData(JSON.stringify(payload)); }catch(err){ /* best-effort */ }
+    const json = JSON.stringify(payload);
+    if(json === _lastNativeSyncJson) return;
+    try{ NativeBridge.syncPrayerData(json); _lastNativeSyncJson = json; }catch(err){ /* best-effort */ }
   }
 
   // Native background location hand-off.
@@ -3427,6 +3474,14 @@
     state.lastUpdate = Date.now();
     Store.save(state);
     try{ renderHome(); }catch(err){ /* best-effort, same as the sync above */ }
+    try{
+      if(document.getElementById("screen-qibla").classList.contains("active")){
+        startCompass();
+      }
+      if(document.getElementById("screen-settings").classList.contains("active")){
+        renderSettings();
+      }
+    }catch(err){ /* best-effort */ }
   };
 
 
@@ -3490,6 +3545,9 @@
 
   function applyTheme(){
     document.documentElement.setAttribute("data-theme", state.darkMode ? "dark" : "light");
+    if(hasNativeBridge() && typeof NativeBridge.setDarkMode === "function"){
+      try{ NativeBridge.setDarkMode(!!state.darkMode); }catch(err){ /* best-effort */ }
+    }
   }
 
   function applyLanguage(){
@@ -3514,6 +3572,7 @@
     }
     if(OVERLAY_SCREENS.includes(name)) enterOverlayIfNeeded();
     else if(name==="home" || name==="qibla") exitOverlayIfNeeded();
+    syncCanGoBack();
     document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
     document.getElementById("screen-"+name).classList.add("active");
     document.querySelectorAll(".nav-btn").forEach(b=>{
@@ -3523,6 +3582,7 @@
     const showNav = (name==="home" || name==="qibla");
     nav.style.display = showNav ? "flex" : "none";
     document.getElementById("app").classList.toggle("no-nav", !showNav);
+    if(name==="home" && state.lat !== null && _countdownCtx) tickLiveCountdown();
     if(name==="qibla") startCompass(); else stopCompass();
     if(name==="citypicker"){ renderCityList(""); document.getElementById("city-search").value = ""; }
     if(name==="onboard"){
@@ -3638,24 +3698,38 @@
     return null;
   }
 
+  let _cdWrap = null, _cdLbl = null, _cdVal = null, _homeScreenEl = null;
+  let _lastCdProhibited = null, _lastCdLabel = null, _lastCdText = null;
+  let _lastSunTodayRaw = null;
+
   function paintCountdown(cd){
-    const wrap = document.getElementById("sun-countdown");
-    const lblEl = document.getElementById("sun-countdown-lbl");
-    const valEl = document.getElementById("sun-countdown-val");
-    if(!wrap || !lblEl || !valEl) return;
-    if(!cd){
-      wrap.classList.remove("is-prohibited");
-      lblEl.textContent = "—";
-      valEl.textContent = "--:--:--";
-      return;
+    if(!_cdWrap){
+      _cdWrap = document.getElementById("sun-countdown");
+      _cdLbl = document.getElementById("sun-countdown-lbl");
+      _cdVal = document.getElementById("sun-countdown-val");
     }
-    wrap.classList.toggle("is-prohibited", !!cd.isProhibited);
-    lblEl.textContent = cd.label;
-    valEl.textContent = fmtCountdown(cd.remainingHours);
+    if(!_cdWrap || !_cdLbl || !_cdVal) return;
+    const isProhibited = !!(cd && cd.isProhibited);
+    const label = cd ? cd.label : "—";
+    const text = cd ? fmtCountdown(cd.remainingHours) : "--:--:--";
+    if(isProhibited !== _lastCdProhibited){
+      _cdWrap.classList.toggle("is-prohibited", isProhibited);
+      _lastCdProhibited = isProhibited;
+    }
+    if(label !== _lastCdLabel){
+      _cdLbl.textContent = label;
+      _lastCdLabel = label;
+    }
+    if(text !== _lastCdText){
+      _cdVal.textContent = text;
+      _lastCdText = text;
+    }
   }
 
   function tickLiveCountdown(){
     if(state.lat === null || !_countdownCtx || document.visibilityState === "hidden") return;
+    if(!_homeScreenEl) _homeScreenEl = document.getElementById("screen-home");
+    if(!_homeScreenEl || !_homeScreenEl.classList.contains("active")) return;
     const localNow = localDateAt(new Date(), _countdownCtx.effectiveTz);
     const dateKey = localNow.getFullYear() + "-" + (localNow.getMonth()+1) + "-" + localNow.getDate();
     if(dateKey !== _countdownCtx.dateKey){
@@ -3675,15 +3749,17 @@
   function renderHome(){
     if (state.lat===null) return;
     const now = new Date();
-    const effectiveTz = resolveEffectiveTz(now);
-    const tomorrowTz = resolveEffectiveTz(new Date(now.getTime() + 86400000));
+    const tzNow = resolveEffectiveTz(now);
+    const localNow = localDateAt(now, tzNow);
+    // Resolve today's & tomorrow's UTC offsets at local noon (12:00) so DST
+    // transitions around 01:00-03:00 never shift an entire day by 1 hour.
+    const todayNoon = new Date(Date.UTC(localNow.getFullYear(), localNow.getMonth(), localNow.getDate(), 12, 0, 0) - tzNow * 3600000);
+    const tomorrowNoon = new Date(todayNoon.getTime() + 86400000);
+    const effectiveTz = resolveEffectiveTz(todayNoon);
+    const tomorrowTz = resolveEffectiveTz(tomorrowNoon);
     const method = PRAYER_METHODS[state.calcMethod] || PRAYER_METHODS.karachi;
-    // Wall clock AT THE TARGET LOCATION (effectiveTz), not the device's own
-    // — see localDateAt()'s doc comment for why this matters. Everything
-    // below that needs "today's date" or "the current time of day" reads
-    // it from here, never from `now` directly.
-    const localNow = localDateAt(now, effectiveTz);
     const todayRaw = Astro.computeDay(localNow.getFullYear(), localNow.getMonth()+1, localNow.getDate(), state.lat, state.lon, effectiveTz, state.madhhab, method);
+    _lastSunTodayRaw = todayRaw;
     const today = applyPrayerOffsets(applyStartSafetyBuffer(todayRaw));
     const tomorrow = new Date(localNow); tomorrow.setDate(localNow.getDate()+1);
     const tomorrowRaw = Astro.computeDay(tomorrow.getFullYear(), tomorrow.getMonth()+1, tomorrow.getDate(), state.lat, state.lon, tomorrowTz, state.madhhab, method);
@@ -3794,7 +3870,7 @@
       tomorrowFajrU = Astro.fixHour(tomorrowRaw.fajr) + 24;
     }
     _countdownCtx = {
-      effectiveTz,
+      effectiveTz: tzNow,
       dateKey: localNow.getFullYear() + "-" + (localNow.getMonth()+1) + "-" + localNow.getDate(),
       firstValidStart,
       unrolled,
@@ -3935,8 +4011,12 @@
     isha:    { a:"#101B33", b:"#0A1120", accent:"#5C86B8", accentSoft:"#E1EAF3", accentInk:"#28425F" },
     none:    { a:"#1D6B54", b:"#123F32", accent:"#1D6B54", accentSoft:"#E3F0EA", accentInk:"#0E3A2D" }
   };
+  let _lastPaletteKey = null;
   function applyPeriodPalette(activeKey){
-    const p = PERIOD_PALETTE[activeKey] || PERIOD_PALETTE.none;
+    const key = PERIOD_PALETTE[activeKey] ? activeKey : "none";
+    if(key === _lastPaletteKey) return;
+    _lastPaletteKey = key;
+    const p = PERIOD_PALETTE[key];
     const root = document.documentElement.style;
     root.setProperty("--grad-a", p.a);
     root.setProperty("--grad-b", p.b);
@@ -4090,26 +4170,31 @@
   }
 
   /* ---------- City picker ---------- */
+  let _renderedCities = [];
   function renderCityList(query){
     const res = CityDB.search(query || "");
     const listEl = document.getElementById("city-list");
-    listEl.innerHTML = "";
+    const frag = document.createDocumentFragment();
+    _renderedCities = [];
     const bdLabel = I18N.t("bangladesh"), otherLabel = I18N.t("otherCities"),
           popLabel = I18N.t("popularCities"), noRes = I18N.t("noResults");
+    const isBn = I18N.lang() === "bn";
 
     function addGroup(label, arr){
       if(!arr.length) return;
       const h = document.createElement("div");
       h.className = "city-group-label";
       h.textContent = label;
-      listEl.appendChild(h);
-      arr.forEach(c=>{
+      frag.appendChild(h);
+      for(let i = 0; i < arr.length; i++){
+        const c = arr[i];
+        const idx = _renderedCities.push(c) - 1;
         const item = document.createElement("div");
         item.className = "city-item";
-        item.innerHTML = '<div><div class="name">'+(I18N.lang()==="bn" ? c.nameBn : c.name)+'</div><div class="country">'+(c.country==="BD" ? bdLabel : c.country)+'</div></div>';
-        item.addEventListener("click", ()=>selectCity(c));
-        listEl.appendChild(item);
-      });
+        item.dataset.cityIdx = String(idx);
+        item.innerHTML = '<div><div class="name">'+(isBn ? c.nameBn : c.name)+'</div><div class="country">'+(c.country==="BD" ? bdLabel : c.country)+'</div></div>';
+        frag.appendChild(item);
+      }
     }
 
     if(res.empty){
@@ -4118,18 +4203,19 @@
       const hint = document.createElement("div");
       hint.className = "city-hint";
       hint.textContent = I18N.t("typeToSearch");
-      listEl.appendChild(hint);
-      return;
+      frag.appendChild(hint);
+    } else {
+      addGroup(bdLabel, res.bd);
+      addGroup(otherLabel, res.other);
+      if(!res.bd.length && !res.other.length){
+        const p = document.createElement("div");
+        p.className = "city-group-label";
+        p.textContent = noRes;
+        frag.appendChild(p);
+      }
     }
-
-    addGroup(bdLabel, res.bd);
-    addGroup(otherLabel, res.other);
-    if(!res.bd.length && !res.other.length){
-      const p = document.createElement("div");
-      p.className = "city-group-label";
-      p.textContent = noRes;
-      listEl.appendChild(p);
-    }
+    listEl.innerHTML = "";
+    listEl.appendChild(frag);
   }
 
   function selectCity(c){
@@ -4258,6 +4344,8 @@
 
   let compassStatus = null; // null = not yet determined | "working" | "unavailable"
   let qiblaNativeResizeHandler = null;
+  let qiblaNativeScrollHandler = null;
+  let qiblaScrollRafId = null;
   // Self-correcting watcher for #qibla-compass-stack's own box size/position.
   // Covers a case the single sendQiblaRect() call made right when the
   // Qibla screen opens can miss: on a cold app start the WebView itself
@@ -4336,6 +4424,14 @@
     sendQiblaRect();
     qiblaNativeResizeHandler = sendQiblaRect;
     window.addEventListener("resize", qiblaNativeResizeHandler);
+    qiblaNativeScrollHandler = function(){
+      if(qiblaScrollRafId !== null) return;
+      qiblaScrollRafId = requestAnimationFrame(function(){
+        qiblaScrollRafId = null;
+        sendQiblaRect();
+      });
+    };
+    window.addEventListener("scroll", qiblaNativeScrollHandler, { passive: true });
     if(stackEl && typeof ResizeObserver !== "undefined"){
       if(!qiblaRingResizeObserver) qiblaRingResizeObserver = new ResizeObserver(sendQiblaRect);
       qiblaRingResizeObserver.observe(stackEl);
@@ -4344,10 +4440,18 @@
   function stopCompassNative(){
     const stackEl = document.getElementById("qibla-compass-stack");
     if(stackEl) stackEl.classList.remove("qibla-native-active");
-    try{ NativeBridge.qiblaVisible(false, false); }catch(err){}
+    try{ NativeBridge.qiblaVisible(false, !!state.darkMode); }catch(err){}
     if(qiblaNativeResizeHandler){
       window.removeEventListener("resize", qiblaNativeResizeHandler);
       qiblaNativeResizeHandler = null;
+    }
+    if(qiblaNativeScrollHandler){
+      window.removeEventListener("scroll", qiblaNativeScrollHandler);
+      qiblaNativeScrollHandler = null;
+    }
+    if(qiblaScrollRafId !== null){
+      cancelAnimationFrame(qiblaScrollRafId);
+      qiblaScrollRafId = null;
     }
     if(qiblaRingResizeObserver) qiblaRingResizeObserver.disconnect();
   }
@@ -4471,42 +4575,21 @@
     // path.
     let smoothedHeading = null;
     let needleRotation = 0;
-    // targetRotation is written by the sensor handler on every event;
-    // needleRotation is the value actually painted to screen, eased toward
-    // targetRotation once per animation frame (see the rAF loop below). This
-    // is what decouples visual smoothness from the sensor's own event rate:
-    // Android/browsers don't guarantee deviceorientation fires at a steady
-    // cadence (it can burst, throttle in the background, or arrive at very
-    // different rates across devices), and painting directly inside the
-    // sensor callback — the previous approach — made the needle's visible
-    // smoothness (and any stutter) entirely at the mercy of that irregular
-    // timing. A rAF loop always paints at the display's own steady refresh
-    // rate regardless of how sensor events arrive.
     let targetRotation = 0;
-    let targetDialRotation = 0;
-    // Adaptive smoothing: a single fixed factor forces a trade-off between a
-    // twitchy needle (high factor) and a needle that visibly lags behind a
-    // real turn (low factor) — which is exactly the "slow / lags behind"
-    // complaint. Instead we filter hard when the raw reading barely moves
-    // (sensor noise) and respond quickly when it moves a lot (the user is
-    // actually turning the phone), removing that trade-off.
-    const SMOOTHING_MIN = 0.15; // small deltas (noise) -> heavy filtering
-    const SMOOTHING_MAX = 0.55; // large deltas (real turn) -> fast response
-    const SMOOTHING_RAMP_DEG = 25; // |delta| (deg) at which factor reaches SMOOTHING_MAX
-    function adaptiveSmoothing(deltaDeg){
-      const t = Math.min(Math.abs(deltaDeg) / SMOOTHING_RAMP_DEG, 1);
-      return SMOOTHING_MIN + (SMOOTHING_MAX - SMOOTHING_MIN) * t;
-    }
-    // Per-frame easing toward targetRotation. This is a second, independent
-    // smoothing stage from adaptiveSmoothing above (which filters the raw
-    // sensor signal); this one only smooths the frame-to-frame paint step,
-    // so a rAF tick running slightly late/early never causes a visible
-    // jump. 0.35 was tuned to feel immediate without reintroducing jitter.
-    const RENDER_EASE = 0.35;
+    // Single-stage frame-rate-independent exponential damping matching
+    // QiblaCompassView.kt (36ms slow / 12ms fast / 14° ramp).
+    const TAU_SLOW_MS = 36;
+    const TAU_FAST_MS = 12;
+    const TAU_RAMP_DEG = 14;
 
     const hintEl = document.getElementById("compass-hint-el");
     const needleEl = document.getElementById("compass-needle");
     const dialEl = document.getElementById("compass-dial");
+    const ringEl = document.querySelector("#screen-qibla .compass-ring");
+
+    let isAligned = false;
+    let lastVibrateMs = 0;
+    let hasAbsoluteEvent = false;
 
     function shortestDelta(from, to){
       let d = (to - from) % 360;
@@ -4516,52 +4599,57 @@
     }
 
     // ---- tilt-compensated heading ----
-    // "360 - alpha" only gives a correct compass heading when the phone is
-    // lying flat on a table (beta=0, gamma=0). Held up to look at the
-    // screen — the only way anyone actually uses a Qibla compass — beta is
-    // close to 90 and gamma drifts with every small twist of the wrist, and
-    // the naive formula turns that tilt directly into heading error: the
-    // needle can end up pointing a fixed offset, or even the opposite way,
-    // depending on exactly how the phone is angled. This is the standard
-    // full rotation-matrix solution (the same maths native compass APIs do
-    // internally), which stays correct at any tilt.
+    // Projects the device's +Y axis when held flat and smoothly blends into
+    // ±Z (back of phone when beta >= 0, front when beta < 0) across
+    // |beta| in [50°, 75°] so the heading stays accurate at any tilt with
+    // zero 180° flip for negative pitch and zero 0°/360° seam.
     function tiltCompensatedHeading(alphaDeg, betaDeg, gammaDeg){
       const d2r = Math.PI/180;
       const a = alphaDeg*d2r, b = betaDeg*d2r, g = gammaDeg*d2r;
       const cA=Math.cos(a), sA=Math.sin(a);
       const cB=Math.cos(b), sB=Math.sin(b);
       const cG=Math.cos(g), sG=Math.sin(g);
-      // Held upright like a camera (|beta| > 65): project the back (-Z) axis.
-      // Held flat / tilted in hand (|beta| <= 65): project the device's top (+Y)
-      // axis instead — -Z points almost straight down there, so its horizontal
-      // projection flips 180 degrees as beta crosses 0.
-      let Vx, Vy;
-      if(Math.abs(betaDeg) > 65){
-        Vx = -cA*sG - sA*sB*cG;
-        Vy = -sA*sG + cA*sB*cG;
-      } else {
-        Vx = -sA*cB;
-        Vy =  cA*cB;
-      }
+      const eY = -sA*cB;
+      const nY =  cA*cB;
+      const signZ = betaDeg >= 0 ? -1 : 1;
+      const eZ = signZ * (cA*sG + sA*sB*cG);
+      const nZ = signZ * (sA*sG - cA*sB*cG);
+      const w = Math.max(0, Math.min(1, (Math.abs(betaDeg) - 50) / 25));
+      const Vx = eY * (1 - w) + eZ * w;
+      const Vy = nY * (1 - w) + nZ * w;
       let heading = Math.atan2(Vx, Vy) * (180/Math.PI);
       if(heading < 0) heading += 360;
       return heading;
     }
 
     // ---- calibration gate ----
-    // The magnetometer itself can hand the browser a garbage reading for
-    // the first second or two after it wakes up — this is true of every
-    // compass, web or native; native apps just hide it behind their own
-    // "wave in a figure-eight" calibration screen before ever showing you
-    // a heading. This app has that same string ready (compassCalibHint)
-    // but nothing was watching the readings to know when to show it. Now
-    // we track how much consecutive raw headings disagree, show the
-    // calibration hint while they're still settling, and only reveal a
-    // trusted heading once they agree with each other.
     let calibrating = true;
     let calibSamples = [];
     const CALIB_WINDOW = 6;
     const CALIB_SPREAD_DEG = 18;
+
+    function updateAlignment(){
+      if(!ringEl) return;
+      if(!gotEvent || calibrating){
+        if(isAligned){ isAligned = false; ringEl.classList.remove("aligned"); }
+        return;
+      }
+      const err = Math.abs(shortestDelta(0, targetRotation));
+      if(!isAligned && err <= 3){
+        isAligned = true;
+        ringEl.classList.add("aligned");
+        const nowMs = Date.now();
+        if(nowMs - lastVibrateMs >= 600){
+          lastVibrateMs = nowMs;
+          if(typeof navigator.vibrate === "function"){
+            try{ navigator.vibrate(12); }catch(_){}
+          }
+        }
+      } else if(isAligned && err >= 6){
+        isAligned = false;
+        ringEl.classList.remove("aligned");
+      }
+    }
 
     function updateCalibration(rawHeading){
       if(!calibrating) return;
@@ -4579,14 +4667,25 @@
         calibrating = false;
         hintEl.setAttribute("data-i18n", "qiblaAlignHint");
         hintEl.textContent = I18N.t("qiblaAlignHint");
+        updateAlignment();
       }
     }
 
-    const screenAngle = (screen.orientation && typeof screen.orientation.angle === "number")
-      ? screen.orientation.angle
-      : (typeof window.orientation === "number" ? window.orientation : 0);
+    function getScreenAngle(){
+      return (screen.orientation && typeof screen.orientation.angle === "number")
+        ? screen.orientation.angle
+        : (typeof window.orientation === "number" ? window.orientation : 0);
+    }
 
     function handle(e){
+      // Deduplicate Chrome Android firing both deviceorientationabsolute and
+      // deviceorientation for the same physical sensor tick.
+      if(e.type === "deviceorientationabsolute" && e.alpha !== null && e.beta !== null && e.gamma !== null){
+        hasAbsoluteEvent = true;
+      } else if(e.type === "deviceorientation" && hasAbsoluteEvent && typeof e.webkitCompassHeading !== "number"){
+        return;
+      }
+
       let heading;
       const isAbsolute = e.absolute === true || typeof e.webkitCompassHeading === "number";
       if (typeof e.webkitCompassHeading === "number"){
@@ -4595,15 +4694,10 @@
         heading = e.webkitCompassHeading;
       } else if (isAbsolute && e.alpha !== null && e.beta !== null && e.gamma !== null){
         heading = Math.abs(e.beta) < 5 && Math.abs(e.gamma) < 5
-          ? (360 - e.alpha) // lying flat: the simple formula is exact here
+          ? (360 - e.alpha)
           : tiltCompensatedHeading(e.alpha, e.beta, e.gamma);
-        heading = (heading + screenAngle + 360) % 360;
+        heading = (heading + getScreenAngle() + 360) % 360;
       } else {
-        // Not anchored to true north (plain, non-absolute deviceorientation
-        // alpha is relative to whatever orientation the device happened to
-        // be in when it started — not north). Using it as a heading is what
-        // made the needle point confidently in a consistently wrong
-        // direction. Ignore it and wait for a real, absolute reading.
         return;
       }
 
@@ -4617,53 +4711,47 @@
         smoothedHeading = heading;
         needleRotation = qiblaBearingDeg - smoothedHeading;
         targetRotation = needleRotation;
-        targetDialRotation = -smoothedHeading;
-        if(dialEl) dialEl.style.transform = "rotate("+targetDialRotation+"deg)";
+        if(needleEl) needleEl.style.transform = "rotate("+needleRotation+"deg)";
+        if(dialEl) dialEl.style.transform = "rotate("+(needleRotation - qiblaBearingDeg)+"deg)";
       } else {
-        // Low-pass filter: move smoothedHeading a fraction of the way toward
-        // the new raw reading instead of snapping to it, using the shortest
-        // angular path so filtering itself never jumps the wrong way round.
-        // The fraction itself is adaptive (see adaptiveSmoothing above).
-        const rawDelta = shortestDelta(smoothedHeading, heading);
-        smoothedHeading = (smoothedHeading + rawDelta * adaptiveSmoothing(rawDelta) + 360) % 360;
-        targetRotation += shortestDelta(targetRotation, qiblaBearingDeg - smoothedHeading);
-        // The dial (N/E/S/W) rotates opposite to heading so N always points
-        // true north on screen. Derived the same way as the needle so it
-        // never spins the long way around either.
-        targetDialRotation = targetRotation - qiblaBearingDeg;
+        smoothedHeading = heading;
+        targetRotation += shortestDelta(targetRotation, qiblaBearingDeg - heading);
       }
       gotEvent = true;
+      updateAlignment();
       clearTimeout(compassFallbackTimer);
     }
 
     // Single rAF loop, started once per attachOrientation call and cancelled
-    // by stopCompassJs() — paints at the display's own refresh rate regardless
-    // of sensor event timing, which is what actually fixes the stutter.
+    // by stopCompassJs(). Skips DOM writes when converged (< 0.02°).
     let lastFrameTime = null;
     function tick(now){
       compassRafId = requestAnimationFrame(tick);
       if(!gotEvent) return;
-      // Frame-rate-independent ease: normalises the per-frame step against
-      // a 60fps baseline so the needle eases at the same visual speed on a
-      // 90Hz/120Hz display as on a 60Hz one.
       const dt = lastFrameTime === null ? 16.7 : Math.min(now - lastFrameTime, 100);
       lastFrameTime = now;
-      const frameFactor = 1 - Math.pow(1 - RENDER_EASE, dt / 16.7);
-      needleRotation += shortestDelta(needleRotation, targetRotation) * frameFactor;
+      const delta = shortestDelta(needleRotation, targetRotation);
+      if(Math.abs(delta) < 0.02){
+        if(delta !== 0){
+          needleRotation = targetRotation;
+          if(needleEl) needleEl.style.transform = "rotate("+needleRotation+"deg)";
+          if(dialEl) dialEl.style.transform = "rotate("+(needleRotation - qiblaBearingDeg)+"deg)";
+        }
+        return;
+      }
+      const t = Math.min(Math.abs(delta) / TAU_RAMP_DEG, 1);
+      const tauMs = TAU_SLOW_MS - (TAU_SLOW_MS - TAU_FAST_MS) * t;
+      const frameFactor = 1 - Math.exp(-dt / tauMs);
+      needleRotation += delta * frameFactor;
       if(needleEl) needleEl.style.transform = "rotate("+needleRotation+"deg)";
       if(dialEl) dialEl.style.transform = "rotate("+(needleRotation - qiblaBearingDeg)+"deg)";
     }
 
     compassHandle = handle;
-    // The platform itself knows when the magnetometer has drifted enough to
-    // need re-calibration and fires this event — but nothing was listening,
-    // so the app kept showing a (possibly wrong) heading with no hint that a
-    // figure-eight motion would fix it, until the user stumbled into doing
-    // it by trial and error. Listening here shows the calibration hint at
-    // the moment it's actually needed, not just once at startup.
     compassCalibHandle = function(e){
       calibrating = true;
       calibSamples = [];
+      updateAlignment();
       const el = document.getElementById("compass-hint-el");
       if(el){
         el.classList.remove("hidden");
@@ -4700,6 +4788,8 @@
       clearTimeout(compassFallbackTimer);
       compassFallbackTimer = null;
     }
+    const ringEl = document.querySelector("#screen-qibla .compass-ring");
+    if(ringEl) ringEl.classList.remove("aligned");
     compassStarted = false;
   }
 
@@ -4736,9 +4826,11 @@
       showScreen("citypicker");
     });
     document.getElementById("btn-change-location").addEventListener("click", ()=>{
+      onboardReturnScreen = "settings";
       showScreen("onboard");
     });
     document.getElementById("home-location-tap").addEventListener("click", ()=>{
+      onboardReturnScreen = "home";
       showScreen("onboard");
     });
     document.getElementById("btn-onboard-choose-location").addEventListener("click", ()=>{
@@ -4746,10 +4838,16 @@
       showScreen("citypicker");
     });
     document.getElementById("btn-onboard-back").addEventListener("click", ()=>{
-      showScreen("settings");
+      showScreen(onboardReturnScreen || "home");
     });
     document.getElementById("city-search").addEventListener("input", e=>{
       renderCityList(e.target.value);
+    });
+    document.getElementById("city-list").addEventListener("click", e=>{
+      const item = e.target.closest(".city-item");
+      if(!item) return;
+      const idx = Number(item.dataset.cityIdx);
+      if(idx >= 0 && _renderedCities[idx]) selectCity(_renderedCities[idx]);
     });
     document.getElementById("btn-citypicker-back").addEventListener("click", ()=>{
       showScreen("onboard");
@@ -4766,14 +4864,19 @@
       showScreen("settings");
     });
 
+    let gpsRefreshInFlight = false;
     document.getElementById("btn-refresh").addEventListener("click", ()=>{
-      if(state.locationMode !== "gps") return;
+      if(state.locationMode !== "gps" || gpsRefreshInFlight) return;
+      gpsRefreshInFlight = true;
       const btn = document.getElementById("btn-refresh");
       btn.classList.add("spinning");
       requestGPS(ok=>{
+        gpsRefreshInFlight = false;
         btn.classList.remove("spinning");
-        renderHome(); renderSettings();
-        toast(ok ? I18N.t("updated") : I18N.t("locationUnavailable"));
+        if(ok){
+          renderHome(); renderSettings();
+          toast(I18N.t("updated"));
+        }
       });
     });
 
@@ -4835,7 +4938,6 @@
         persist();
         renderSettings();
         renderHome();
-        syncPrayerDataToNative();
       });
     });
 
@@ -4902,11 +5004,17 @@
     // or calendar date transitions.
     setInterval(tickLiveCountdown, 1000);
 
-    // Periodic 30s refresh keeps the sun-arc dot moving smoothly and retries
-    // native widget sync if anything drifted.
+    // Periodic 30s tick moves the sun-arc dot smoothly when Home is visible
+    // (waqt/date transitions are already handled on the 1s countdown loop).
     setInterval(function(){
-      if(state.lat !== null && document.visibilityState !== "hidden"){
-        renderHome();
+      if(state.lat !== null && document.visibilityState !== "hidden" &&
+         _countdownCtx && _lastSunTodayRaw){
+        if(!_homeScreenEl) _homeScreenEl = document.getElementById("screen-home");
+        if(_homeScreenEl && _homeScreenEl.classList.contains("active")){
+          const localNow = localDateAt(new Date(), _countdownCtx.effectiveTz);
+          const nowHour = localNow.getHours() + localNow.getMinutes()/60 + localNow.getSeconds()/3600;
+          updateSunWidget(_lastSunTodayRaw, nowHour);
+        }
       }
     }, 30000);
 

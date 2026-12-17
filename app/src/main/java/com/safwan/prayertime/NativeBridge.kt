@@ -107,10 +107,26 @@ class NativeBridge(private val activity: MainActivity) {
      *  size (CSS px, i.e. WebView content px at this app's fixed
      *  initial-scale=1.0/device-width viewport) of #qibla-compass-stack,
      *  so the native overlay can be positioned exactly on top of it. Fired
-     *  once when the Qibla screen opens and again on every `resize` event
-     *  while it's open (rotation, font-scale change, etc.). */
+     *  once when the Qibla screen opens and again on every `resize` or
+     *  `scroll` event while it's open (rotation, font-scale change, etc.). */
     @JavascriptInterface
     fun qiblaRingRect(left: Float, top: Float, width: Float, height: Float) {
         activity.runOnUiThread { activity.setQiblaRingRect(left, top, width, height) }
+    }
+
+    /** Called from index.html's applyTheme() so the native window background,
+     *  system navigation bar icon appearance, and Qibla compass surface stay
+     *  in sync with the in-app light/dark toggle on every screen. */
+    @JavascriptInterface
+    fun setDarkMode(dark: Boolean) {
+        activity.runOnUiThread { activity.applyNativeDarkMode(dark) }
+    }
+
+    /** Called from index.html's showScreen() so MainActivity's back callback
+     *  is only enabled on overlay screens (settings/onboard/citypicker),
+     *  preserving system predictive-back gestures on base tabs. */
+    @JavascriptInterface
+    fun setCanGoBack(canGoBack: Boolean) {
+        activity.runOnUiThread { activity.setCanGoBack(canGoBack) }
     }
 }
